@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>61 km sans repasser au même endroit</title>
+<meta name="description" content="Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.">
+<meta property="og:title" content="61 km sans repasser au même endroit">
+<meta property="og:description" content="Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.">
+<meta property="og:image" content="%%ADDRESS%%images/cap-rouge-wide.png">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:url" content="%%ADDRESS%%">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_CA">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 27V5h8v14h6V5h8v22' fill='none' stroke='%23fc4c02' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #fff; --ink: #222; --soft: #5c5c5c; --hairline: #e0e0e0; --link: #06c;
+    --water: #e9eff3; --street: #d2d2d2; --line: #111; --trace: #111; --runner: #fc4c02;
+    --dead: #0369a1; --third: #c2410c;
+  }
+  /* Looks to choose from: ?look=orange, ?look=nuit */
+  [data-look="orange"] { --line: #fc4c02; --trace: #fc4c02; --runner: #222; }
+  [data-look="nuit"] {
+    --paper: #15181c; --ink: #ececec; --soft: #a5a5a5; --hairline: #333; --link: #6cb6ff;
+    --water: #1f262d; --street: #3b4148; --line: #ffb000; --trace: #ffb000; --runner: #fff;
+    --dead: #5ab8ff; --third: #ff8a5c;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; font: 1rem/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--link); text-underline-offset: .15em; }
+  a:hover { text-decoration-thickness: 2px; }
+
+  h1 { margin: 0; font-size: clamp(1.9rem, 1.2rem + 2.6vw, 4rem); line-height: 1.1; letter-spacing: -.02em; }
+  .intro { margin: 0; font-size: 1.0625rem; text-wrap: pretty; }
+
+  /* The map: its frame is the neighborhood; the river runs past it, to the edges of the window */
+  .map { margin: 0; position: relative; }
+  svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  svg .water { fill: var(--water); }
+  svg .streets { stroke: var(--street); stroke-width: 13; }
+  svg .trace { stroke: var(--trace); stroke-width: 24; opacity: .16; }
+  svg .line { stroke: var(--line); stroke-width: 24; }
+  svg .runner { fill: var(--runner); stroke: var(--paper); stroke-width: 14; }
+  svg .dead { stroke: var(--dead); stroke-width: 24; }
+  svg .third { stroke: var(--third); stroke-width: 24; }
+  svg .search { stroke: var(--line); stroke-width: 24; }
+  svg g { transition: opacity .3s; }
+  .marks circle { fill: var(--ink); stroke: var(--paper); stroke-width: 14; }
+  .marks text { fill: var(--paper); font-size: 125px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+  .marks .stop circle { fill: var(--runner); }
+  .marks .stop text { fill: var(--ink); text-anchor: end; paint-order: stroke; stroke: var(--paper); stroke-width: 45; stroke-linejoin: round; }
+
+  /* The player */
+  .player { display: flex; align-items: center; gap: .75rem; }
+  .player button {
+    flex: none; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%;
+    background: var(--ink); color: var(--paper); cursor: pointer; display: grid; place-items: center;
+  }
+  .player button svg { width: 1.1rem; height: 1.1rem; fill: currentColor; }
+  .player button .pause, .playing .player button .play { display: none; }
+  .playing .player button .pause { display: block; }
+  .player input { flex: 1; min-width: 0; height: 2.75rem; margin: 0; accent-color: var(--ink); cursor: pointer; }
+  .player output { flex: none; min-width: 5.2em; text-align: right; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* The rest, one click away */
+  details { border-top: 1px solid var(--hairline); }
+  details:last-of-type { border-bottom: 1px solid var(--hairline); }
+  summary { display: flex; align-items: center; gap: .5rem; padding: .7rem 0; cursor: pointer; font-weight: 600; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: ""; flex: none; width: 1.5rem; height: 1.5rem; margin-left: -.35rem; border-radius: 4px;
+    background: var(--ink); clip-path: polygon(38% 28%, 38% 72%, 72% 50%); transition: transform .2s;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details p { margin: 0 0 .9rem; padding-left: 1.65rem; }
+  :is(a, summary, button, input):focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 4px; }
+  .key { font-weight: 600; }
+  .key.dead { color: var(--dead); }
+  .key.third { color: var(--third); }
+  .credit { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--soft); }
+  .credit a { color: inherit; }
+
+  /* What the map shows, by the section that's open */
+  .only { opacity: 0; pointer-events: none; }
+  [data-show="left-out"] .on-left-out, [data-show="search"] .on-search, [data-show="run"] .on-run { opacity: 1; }
+  [data-show="left-out"] .progress { opacity: 0; }
+  [data-show="search"] :is(.progress, .trace) { opacity: 0; }
+
+  /* Phone: the title and the map make the first screen. With a section open, the map
+     shrinks and stays in view above it. */
+  h1, .intro, .rest { margin: 0 1.25rem; }
+  h1 { padding-top: 1.25rem; }
+  .map {
+    height: calc(100vh - 9.5rem); height: calc(100svh - 9.5rem); padding: .75rem 1.25rem 4rem;
+    overflow: hidden; background: var(--paper); transition: height .35s;
+  }
+  body:not([data-show=""]) .map { position: sticky; top: 0; z-index: 1; height: 52vh; height: 52svh; }
+  .player { position: absolute; left: 1.25rem; right: 1.25rem; bottom: .5rem; }
+  .intro { padding: 1rem 0 1.25rem; }
+  .rest { padding-bottom: 2.5rem; }
+
+  /* Computer: the map fills the window, and the text sits in its empty corner */
+  @media (min-width: 52rem) and (min-aspect-ratio: 1/1) {
+    :root { --edge: clamp(1.5rem, 5vw, 5rem); }
+    body { display: grid; grid-template: auto auto 1fr / 1fr; min-height: 100vh; }
+    h1, .intro, .rest { grid-column: 1; z-index: 2; margin: 0 0 0 var(--edge); }
+    h1 { grid-row: 1; justify-self: start; max-width: 11em; padding-top: clamp(1.5rem, 9vh, 6rem); }
+    .intro { grid-row: 2; width: 23rem; padding: 1rem 0 1.75rem; }
+    .rest { grid-row: 3; width: 23rem; }
+    .map, body:not([data-show=""]) .map {
+      grid-area: 1 / 1 / 4 / 2; position: sticky; top: 0; z-index: 0; height: 100vh;
+      padding: 3vh 4vw 6rem calc(var(--edge) + 25rem);
+    }
+    .player { left: calc(var(--edge) + 25rem); right: 4vw; bottom: 1.5rem; max-width: 32rem; margin: 0 auto; }
+  }
+</style>
+<script>document.documentElement.dataset.look = new URLSearchParams(location.search).get("look") || "";</script>
+</head>
+<body data-show="">
+
+<h1>61&nbsp;km sans repasser au même endroit</h1>
+
+<figure class="map">
+  <svg class="drawing" viewBox="%%FRAME%%" role="img" aria-label="Les rues de Cap-Rouge, au bord du fleuve. Une seule ligne continue les parcourt sans jamais se croiser.">
+    <path class="water" d="%%WATER%%"/>
+    <path class="streets" d="%%STREETS%%"/>
+    <path class="trace" d="%%RUN%%"/>
+    <g class="only on-left-out"><path class="third" d="%%THIRD%%"/><path class="dead" d="%%DEAD%%"/></g>
+    <g class="progress"><path class="line" d="%%RUN%%"/><circle class="runner" r="52" cx="%%END_X%%" cy="%%END_Y%%"/></g>
+    <g class="only on-search"><path class="search"/></g>
+    <g class="only on-run marks">%%MARKS%%</g>
+  </svg>
+  <div class="player">
+    <button type="button" aria-label="Revoir la course">
+      <svg class="play" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor" d="M7 4v16l13-8z"/></svg>
+      <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+    </button>
+    <input type="range" min="0" max="1000" value="1000" aria-label="Avancer dans la course">
+    <output>%%KM%%&nbsp;km</output>
+  </div>
+</figure>
+
+<p class="intro">Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.</p>
+<main class="rest">
+  <details name="rest" data-show="search">
+    <summary>Comment le programme l’a trouvé</summary>
+    <p>Il prend les rues d’OpenStreetMap, avec des raccourcis ajoutés à la main&nbsp;: un passage piétonnier, un parc, un escalier. Il part d’un trajet au hasard, puis en remplace un bout par un détour plus long, encore et encore&nbsp;: sur la carte, de 12 à 59&nbsp;km en 67&nbsp;détours.</p>
+    <p>Il a fait 364&nbsp;recherches comme celle-là, en 14&nbsp;heures. Trouver le plus long trajet possible est un problème NP-difficile&nbsp;: il y en a trop pour tous les essayer. Celui qui a été couru fait 59&nbsp;km sans les raccourcis; le plus long possible en ferait moins de 64.</p>
+  </details>
+  <details name="rest" data-show="left-out">
+    <summary>Les rues laissées de côté</summary>
+    <p>Cap-Rouge a 94&nbsp;km de rues, et la ligne en laisse 39. À un coin de trois rues, on arrive par une et on repart par une autre&nbsp;: <span class="key third">la troisième reste</span>. Et d’un <span class="key dead">cul-de-sac</span>, on ne ressort qu’en repassant au même endroit.</p>
+  </details>
+  <details name="rest" data-show="run">
+    <summary>La course</summary>
+    <p>Le 8&nbsp;mars 2026&nbsp;: 61,1&nbsp;km et 424&nbsp;m de montée, en 5&nbsp;h&nbsp;19 de course, sans compter le dîner au IKEA. Elle est <a href="https://www.strava.com/activities/17653725676">sur Strava</a>&nbsp;↗</p>
+  </details>
+  <details name="rest">
+    <summary>Le code</summary>
+    <p>En Python, ouvert, et il marche pour n’importe quel quartier&nbsp;: <a href="https://github.com/ulysseGagne/one-line">github.com/ulysseGagne/one-line</a>&nbsp;↗</p>
+  </details>
+  <p class="credit">Rues et fleuve&nbsp;: © <a href="https://www.openstreetmap.org/copyright">les contributeurs d’OpenStreetMap</a></p>
+</main>
+
+<script>
+var RUN_KM = %%RUN_KM%%;
+var SEARCH = %%SEARCH%%;
+
+(function () {
+  var $ = function (selector) { return document.querySelector(selector); };
+  var body = document.body, line = $(".line"), runner = $(".runner"), search = $(".search");
+  var button = $(".player button"), slider = $(".player input"), output = $(".player output");
+  var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var length = line.getTotalLength();
+
+  function km(value) {
+    return value.toFixed(1).replace(".", ",") + "\u00a0km";
+  }
+
+  /* The run: the line up to where the runner is */
+  function showRun(p) {
+    var at = line.getPointAtLength(length * p);
+    line.style.strokeDasharray = length * p + " " + length;
+    runner.setAttribute("cx", at.x);
+    runner.setAttribute("cy", at.y);
+    return km(RUN_KM * p);
+  }
+
+  /* One search of the program. Each step swaps a piece of the route for a longer one:
+     [where it starts, how many corners go, the corners that come instead]. */
+  var routes = null;
+  function readSearch() {
+    var route = SEARCH.first.slice();
+    routes = [route];
+    SEARCH.steps.forEach(function (step) {
+      route = route.slice(0, step[0]).concat(step[2], route.slice(step[0] + step[1]));
+      routes.push(route);
+    });
+  }
+  function draw(route) {
+    return "M" + SEARCH.corners[route[0]] + route.slice(1).map(function (b, i) {
+      var a = route[i], bend = SEARCH.bends[a + "-" + b], back = SEARCH.bends[b + "-" + a];
+      return "L" + (bend || (back ? back.slice().reverse() : [])).concat([SEARCH.corners[b]]).join(" ");
+    }).join("");
+  }
+  function showSearch(p) {
+    if (!routes) readSearch();
+    var i = Math.round(p * (routes.length - 1));
+    search.setAttribute("d", draw(routes[i]));
+    return km(SEARCH.km[i] / 10);
+  }
+
+  /* The player: one bar, for whichever of the two is on the map */
+  var showing = { show: showRun, seconds: 15 };
+  var last = null, p = 1;
+
+  function set(value) {
+    p = value;
+    output.textContent = showing.show(p);
+    slider.value = Math.round(p * 1000);
+    slider.setAttribute("aria-valuetext", output.textContent);
+  }
+  function stop() {
+    last = null;
+    body.classList.remove("playing");
+    button.setAttribute("aria-label", "Revoir");
+  }
+  function play() {
+    if (p >= 1) set(0);
+    body.classList.add("playing");
+    button.setAttribute("aria-label", "Arrêter");
+    last = performance.now();
+    requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    if (last === null) return;
+    // A tab left in the background picks up where it was, not at the end
+    set(Math.min(1, p + Math.min(now - last, 100) / 1000 / showing.seconds));
+    last = now;
+    if (p < 1) requestAnimationFrame(tick); else stop();
+  }
+  button.addEventListener("click", function () { if (last === null) play(); else stop(); });
+  slider.addEventListener("input", function () { stop(); set(slider.value / 1000); });
+
+  /* A section that opens changes what the map shows */
+  document.querySelectorAll("details").forEach(function (section) {
+    section.addEventListener("toggle", function () {
+      var open = $("details[open]");
+      var show = open ? open.dataset.show || "" : "";
+      if (show === body.dataset.show) return;
+      var before = body.dataset.show;
+      body.dataset.show = show;
+      if (show === "search" || before === "search") {
+        stop();
+        showing = show === "search" ? { show: showSearch, seconds: 14 } : { show: showRun, seconds: 15 };
+        set(1);
+        if (show === "search" && !calm.matches) play();
+      }
+    });
+  });
+
+  set(1);
+  if (!calm.matches) setTimeout(function () { if (last === null && p === 1 && !body.dataset.show) play(); }, 900);
+})();
+</script>
+</body>
+</html>
