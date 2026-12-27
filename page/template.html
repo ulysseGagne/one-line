@@ -47,11 +47,12 @@
   svg .streets { stroke: var(--street); stroke-width: 13; }
   svg .trace { stroke: var(--trace); stroke-width: 24; opacity: .16; }
   svg .line { stroke: var(--line); stroke-width: 24; }
-  svg .runner { fill: var(--runner); stroke: var(--paper); stroke-width: 14; }
+  svg .runner { r: calc(52px * var(--marks)); fill: var(--runner); stroke: var(--paper); stroke-width: 14; }
   svg .dead { stroke: var(--dead); stroke-width: 24; }
   svg .third { stroke: var(--third); stroke-width: 24; }
   svg .search { stroke: var(--line); stroke-width: 24; }
   svg g { transition: opacity .3s; }
+  .marks g g { transform: scale(var(--marks)); }
   .marks circle { fill: var(--ink); stroke: var(--paper); stroke-width: 14; }
   .marks text { fill: var(--paper); font-size: 125px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
   .marks .stop circle { fill: var(--runner); }
@@ -94,34 +95,43 @@
   [data-show="left-out"] .player { visibility: hidden; }
   [data-show="search"] :is(.progress, .trace) { opacity: 0; }
 
-  /* Phone: the title and the map make the first screen. With a section open, the map
-     shrinks and stays in view above it. */
+  /* Phone: the title, the map and the sentence make the first screen. With a section open,
+     the map shrinks and stays in view, the section right under it. */
+  :root { --marks: 1.65; }
   h1, .intro, .rest { margin: 0 1.25rem; }
-  h1 { padding-top: 1.25rem; }
+  h1 { padding-top: 1rem; }
   .map {
-    height: calc(100vh - 9.5rem); height: calc(100svh - 9.5rem); padding: .75rem 1.25rem 4rem;
+    height: calc(100vh - 13.5rem); height: calc(100svh - 13.5rem); min-height: 20rem; padding: .5rem 1.25rem 3.75rem;
     overflow: hidden; background: var(--paper); transition: height .35s;
   }
-  body:not([data-show=""]) .map { position: sticky; top: 0; z-index: 1; height: 52vh; height: 52svh; }
+  body:not([data-show=""]) .map {
+    position: sticky; top: 0; z-index: 1; height: 52vh; height: 52svh; min-height: 0; box-shadow: 0 1px var(--hairline);
+  }
   .player { position: absolute; left: 1.25rem; right: 1.25rem; bottom: .5rem; }
-  .intro { padding: 1rem 0 1.25rem; }
+  .intro { padding: .75rem 0 1rem; }
   .rest { padding-bottom: 2.5rem; }
-  details { scroll-margin: 53vh 0 1rem; }
+  details { scroll-margin: 52vh 0 1rem; scroll-margin: 52svh 0 1rem; }
 
-  /* Computer: the map fills the window, and the text sits in its empty corner */
-  @media (min-width: 52rem) and (min-aspect-ratio: 1/1) {
-    :root { --edge: clamp(1.5rem, 5vw, 5rem); }
+  /* Wider than tall, a computer or a phone on its side: the map fills the window, and the
+     text sits in its empty corner */
+  @media (min-width: 35rem) and (min-aspect-ratio: 1/1) {
+    :root { --edge: clamp(1.25rem, 5vw, 5rem); --text: min(23rem, 45vw); --beside: calc(var(--edge) + var(--text) + 2rem); --marks: 1; }
     body { display: grid; grid-template: auto auto 1fr / 1fr; min-height: 100vh; }
     h1, .intro, .rest { grid-column: 1; z-index: 2; margin: 0 0 0 var(--edge); }
-    h1 { grid-row: 1; justify-self: start; max-width: 11em; padding-top: clamp(1.5rem, 9vh, 6rem); }
-    .intro { grid-row: 2; width: 23rem; padding: 1rem 0 1.75rem; }
-    .rest { grid-row: 3; width: 23rem; }
+    h1 { grid-row: 1; justify-self: start; max-width: 11em; padding-top: clamp(1.25rem, 9vh, 6rem); }
+    .intro { grid-row: 2; width: var(--text); padding: 1rem 0 1.75rem; }
+    .rest { grid-row: 3; width: var(--text); }
     details { scroll-margin: 1rem 0; }
     .map, body:not([data-show=""]) .map {
-      grid-area: 1 / 1 / 4 / 2; position: sticky; top: 0; z-index: 0; height: 100vh;
-      padding: 3vh 4vw 6rem calc(var(--edge) + 25rem);
+      grid-area: 1 / 1 / 4 / 2; position: sticky; top: 0; z-index: 0; height: 100vh; height: 100dvh; min-height: 0;
+      padding: 3vh 4vw 6rem var(--beside); box-shadow: none;
     }
-    .player { left: calc(var(--edge) + 25rem); right: 4vw; bottom: 1.5rem; max-width: 32rem; margin: 0 auto; }
+    .player { left: var(--beside); right: 4vw; bottom: 1.5rem; max-width: 32rem; margin: 0 auto; }
+  }
+  @media (min-width: 35rem) and (min-aspect-ratio: 1/1) and (max-height: 32rem) {
+    :root { --marks: 1.65; }
+    .map, body:not([data-show=""]) .map { padding-bottom: 3.75rem; }
+    .player { bottom: .5rem; }
   }
 </style>
 <script>document.documentElement.dataset.look = new URLSearchParams(location.search).get("look") || "";</script>
@@ -181,6 +191,7 @@ var SEARCH = %%SEARCH%%;
   var body = document.body, line = $(".line"), runner = $(".runner"), search = $(".search");
   var button = $(".player button"), slider = $(".player input"), output = $(".player output");
   var calm = matchMedia("(prefers-reduced-motion: reduce)");
+  var beside = matchMedia("(min-width: 35rem) and (min-aspect-ratio: 1/1)"); // as in the styles
   var length = line.getTotalLength();
 
   function km(value) {
@@ -258,7 +269,7 @@ var SEARCH = %%SEARCH%%;
   document.querySelectorAll("details").forEach(function (section) {
     section.addEventListener("toggle", function () {
       // Once the map has its new size, the text that just opened has to be in view
-      if (section.open) setTimeout(function () { section.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "nearest" }); }, 380);
+      if (section.open) setTimeout(function () { section.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: beside.matches ? "nearest" : "start" }); }, 380);
       var open = $("details[open]");
       var show = open ? open.dataset.show || "" : "";
       if (show === body.dataset.show) return;

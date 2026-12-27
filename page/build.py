@@ -47,10 +47,10 @@ def main():
         return f"translate({x:.0f} {y:.0f})"
 
     marks = "".join(
-        f'<g transform="{at(km)}"><circle r="105"/><text>{km}</text></g>' for km in range(10, 61, 10)
+        f'<g transform="{at(km)}"><g><circle r="105"/><text>{km}</text></g></g>' for km in range(10, 61, 10)
     )
     stop = drawing["stop"]
-    marks += f'<g class="stop" transform="{at(stop["km"])}"><circle r="60"/><text x="-105">{stop["name"]}</text></g>'
+    marks += f'<g class="stop" transform="{at(stop["km"])}"><g><circle r="60"/><text x="-105">{stop["name"]}</text></g></g>'
 
     with open("page/template.html", encoding="utf-8") as f:
         page = f.read()
