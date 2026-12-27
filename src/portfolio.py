@@ -2,11 +2,10 @@
 """Portfolio of diverse high-quality paths with GPX lifecycle management."""
 
 import os
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import List
 
-from src.visualize import path_nodes_to_edge_path
-from src.export import export_gpx
+from src.export import export_route_gpx
 
 
 @dataclass
@@ -25,10 +24,9 @@ class PathPortfolio:
     NEAR_BEST_RATIO = 0.95      # paths within 95% of best are always kept
     MIN_VIABLE_RATIO = 0.70     # paths below 70% of best are auto-pruned
 
-    def __init__(self, slug, routes_dir, org_graph, graph, location):
+    def __init__(self, slug, routes_dir, graph, location):
         self.slug = slug
         self.routes_dir = routes_dir
-        self.org_graph = org_graph
         self.graph = graph
         self.location = location
         self.entries: List[PortfolioEntry] = []
@@ -44,15 +42,7 @@ class PathPortfolio:
             return "REJECTED"
 
         # Compute edge set
-        edge_set = frozenset(
-            (min(u, v), max(u, v))
-            for u, v in zip(path[:-1], path[1:])
-        )
-
-        total_nodes = len(set(self.entries[0].path)) if self.entries else len(path)
-        # Use the graph's node count from the first entry or current path
-        if self.entries:
-            total_nodes = self.entries[0].total_nodes
+        edge_set = frozenset(frozenset(pair) for pair in zip(path, path[1:]))
 
         is_near_best = dist >= self.global_best_dist * self.NEAR_BEST_RATIO if self.global_best_dist > 0 else True
 
@@ -68,15 +58,13 @@ class PathPortfolio:
         filename = f"{dist_km:06.2f}km_seed{seed}_{self.slug}.gpx"
         filepath = os.path.join(self.routes_dir, filename)
 
-        edge_path = path_nodes_to_edge_path(self.graph, path)
-        export_gpx(self.org_graph, self.graph, edge_path, self.location,
-                   slug=self.slug, filepath=filepath, quiet=True)
+        export_route_gpx(self.graph, path, self.location, filepath)
 
         entry = PortfolioEntry(
             seed=seed,
             dist=dist,
             node_count=len(path),
-            total_nodes=len(list(self.graph.nodes())),
+            total_nodes=self.graph.number_of_nodes(),
             edge_set=edge_set,
             path=path,
             filename=filename,

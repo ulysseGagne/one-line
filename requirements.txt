@@ -1,5 +1,5 @@
-osmnx
-networkx
-numpy
-requests
-shapely
+osmnx==2.2.0
+networkx==3.7
+numpy==2.5.5
+shapely==2.2.0
+requests==2.34.2

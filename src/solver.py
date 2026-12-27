@@ -95,7 +95,7 @@ class LongestPathSolver:
     def _get_start_candidates(self):
         """Return the list of valid starting nodes."""
         if self.start_nodes is not None:
-            return list(self.start_nodes)
+            return sorted(self.start_nodes, key=str)
         return self.nodes
 
     # ================================================================== #
@@ -321,7 +321,7 @@ class LongestPathSolver:
             self._update_best(path, dist, "warnsdorff")
         # Bidirectional: also walk from end_nodes (reversed paths)
         if is_bidir:
-            for node in list(self.end_nodes):
+            for node in sorted(self.end_nodes, key=str):
                 if time.time() > phase1_end:
                     break
                 path, dist = self.warnsdorff_walk(node, randomize=False)
@@ -337,7 +337,7 @@ class LongestPathSolver:
 
         # ---- Phase 2: randomized Warnsdorff (29% of budget) ----
         phase2_end = self.t0 + time_budget * 0.33
-        end_candidates = list(self.end_nodes) if is_bidir else []
+        end_candidates = sorted(self.end_nodes, key=str) if is_bidir else []
         self._print("Phase 2: Randomized Warnsdorff walks"
               + (" (bidir)" if is_bidir else "") + " ...")
         count = 0

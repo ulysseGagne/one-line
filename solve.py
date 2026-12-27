@@ -1,77 +1,87 @@
 # solve.py
 """
-Multi-restart solver with diverse path portfolio.
+Script 2: Search for the longest route.
 
-Runs indefinitely until Ctrl+C, keeping a portfolio of diverse high-quality
-paths as GPX files in output/{slug}_routes/.
+Starts over from many random seeds, several at once, until Ctrl+C (or
+--minutes), and keeps a portfolio of long, distinct routes as GPX files in
+output/{slug}_routes/.
 """
 
-import sys
-import os
-import time
+import argparse
 import csv
 import json
+import os
+import queue
+import signal
+import time
 import warnings
+from itertools import count
+from multiprocessing import Pool
 
 warnings.filterwarnings("ignore")
-sys.setrecursionlimit(10000)
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import config
-from src import network, interface, solver, export
+from src import edits, export, network, solver
 from src.portfolio import PathPortfolio
+
+# Set in each worker by _start_worker: the streets to search, and for how long.
+_search = {}
+
+
+def _start_worker(search):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is for the main process
+    _search.update(search)
+
+
+def _run_seed(seed):
+    """One search from one seed."""
+    t0 = time.time()
+    path_solver = solver.LongestPathSolver(
+        _search["graph"], seed=seed,
+        start_nodes=_search["start_nodes"], end_nodes=_search["end_nodes"],
+        verbose=False,
+    )
+    path, dist = path_solver.solve(time_budget=_search["time_budget"])
+    return seed, path, dist, path_solver.improvements, time.time() - t0
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Search for the longest route.")
+    parser.add_argument("--minutes", type=float, help="stop after this long (default: Ctrl+C)")
+    args = parser.parse_args()
+
     slug = config.SLUG
     print(f"=== SOLVE: {config.LOCATION} ({slug}) ===\n")
     os.makedirs("output", exist_ok=True)
 
-    # 1. Load graph
+    # 1. Load the streets, and the edits made by hand
     print("--- Loading graph ---")
-    graph, org_graph = network.load_graph(f"output/{slug}_graph.pickle")
-
-    # 2. Load edits
-    edits_name = f"{slug}_edits.json"
-    edits_path = f"output/{edits_name}"
-    downloads = os.path.expanduser(f"~/Downloads/{edits_name}")
-    if os.path.exists(downloads):
-        import shutil
-        shutil.copy2(downloads, edits_path)
-        print(f"  Copied {edits_name} from ~/Downloads/ to output/")
+    graph = network.load_graph(f"output/{slug}_graph.pickle")
+    edits_path = f"edits/{slug}.json"
     if os.path.exists(edits_path):
-        edits = interface.load_edits(edits_path)
+        graph, matched, lost = edits.match(graph, edits.load(edits_path))
+        print(f"  Edits loaded from: {edits_path}")
+        if lost:
+            print(f"  {len(lost)} edits no longer fit the streets: prepare.py shows where.")
     else:
-        print(f"  WARNING: {edits_name} not found in output/ or ~/Downloads/. Proceeding with no edits.")
-        edits = {}
+        graph, matched, _ = edits.match(graph, edits.empty())
+        print(f"  No edits in {edits_path}: taking the streets as they are.")
 
-    # 3. Apply edits
-    graph, start_nodes, end_nodes = interface.apply_edits(graph, edits)
-
-    # 4. Remove dead-end nodes
+    # 2. Apply the edits, then remove what no route can use
+    graph, start_nodes, end_nodes = edits.apply(graph, matched)
     protected = (start_nodes or set()) | (end_nodes or set())
     graph = network.remove_dead_ends(graph, protected=protected)
+    n_nodes, n_edges = graph.number_of_nodes(), graph.number_of_edges()
+    export.export_streets_gpx(graph, config.LOCATION, slug)
 
-    # Graph stats (after dead-end removal)
-    n_nodes_graph = graph.number_of_nodes()
-    n_edges_graph = graph.number_of_edges()
-
-    # 5. Export debug GPX
-    print("\n--- Exporting debug graph ---")
-    export.export_debug_graph_gpx(graph, config.LOCATION, slug=slug)
-
-    # 6. Create routes directory
+    # 3. The routes kept, and a log of every search
     routes_dir = os.path.join("output", f"{slug}_routes")
     os.makedirs(routes_dir, exist_ok=True)
+    portfolio = PathPortfolio(slug, routes_dir, graph, config.LOCATION)
 
-    # 7. Initialize portfolio
-    portfolio = PathPortfolio(slug, routes_dir, org_graph, graph, config.LOCATION)
-
-    # 8. Open solver log CSV
     log_path = os.path.join("output", f"{slug}_solver_log.csv")
     log_is_new = not os.path.exists(log_path)
-    log_file = open(log_path, "a", newline="")
+    log_file = open(log_path, "a", newline="", encoding="utf-8")
     log_writer = csv.writer(log_file)
     if log_is_new:
         log_writer.writerow([
@@ -81,74 +91,62 @@ def main():
         ])
         log_file.flush()
 
-    # 9. Multi-restart loop
-    time_budget = max(45, int(0.23 * n_nodes_graph))
-    print(f"\n--- Multi-restart solver (Ctrl+C to stop) ---")
-    print(f"    Per-iteration budget: {time_budget}s | Starting seed: {config.SEED}\n")
+    # 4. Search from one seed after another, several at once
+    time_budget = max(45, int(0.23 * n_nodes))
+    jobs = config.JOBS or max(1, (os.cpu_count() or 2) // 2)
+    print(f"\n--- Searching (Ctrl+C to stop) ---")
+    print(f"    {jobs} searches at once, {time_budget}s each | Starting seed: {config.SEED}\n")
 
     session_start = time.time()
+    deadline = session_start + args.minutes * 60 if args.minutes else float("inf")
     iteration = 0
-    seed = config.SEED
+    seeds = count(config.SEED)
+    done = queue.Queue()
+    search = dict(graph=graph, start_nodes=start_nodes, end_nodes=end_nodes, time_budget=time_budget)
 
     try:
-        while True:
-            iteration += 1
-            iter_start = time.time()
+        with Pool(jobs, _start_worker, (search,)) as pool:
+            def launch():
+                pool.apply_async(_run_seed, (next(seeds),), callback=done.put, error_callback=done.put)
 
-            print(f"--- Iteration {iteration} (seed={seed}) ---")
+            for _ in range(jobs):
+                launch()
 
-            # Fresh solver each iteration
-            path_solver = solver.LongestPathSolver(
-                graph, seed=seed,
-                start_nodes=start_nodes, end_nodes=end_nodes,
-                verbose=False,
-            )
-            best_path, best_dist = path_solver.solve(time_budget=time_budget)
+            while time.time() < deadline:
+                try:
+                    result = done.get(timeout=min(1, max(0.01, deadline - time.time())))
+                except queue.Empty:
+                    continue
+                if isinstance(result, BaseException):
+                    raise result
+                launch()
 
-            iter_time = time.time() - iter_start
-            total_time = time.time() - session_start
+                iteration += 1
+                seed, path, dist, improvements, iter_time = result
+                coverage = len(path) / n_nodes * 100
+                log_writer.writerow([
+                    iteration, seed, n_nodes, n_edges, time_budget,
+                    len(improvements), f"{dist:.2f}", len(path), f"{coverage:.2f}",
+                    f"{improvements[-1][0] if improvements else 0:.2f}", f"{iter_time:.2f}",
+                    json.dumps([(round(t, 2), round(d, 2), n, p) for t, d, n, p in improvements]),
+                ])
+                log_file.flush()
 
-            # Log iteration data
-            improvements = getattr(path_solver, "improvements", [])
-            n_improvements = len(improvements)
-            last_improvement_time = improvements[-1][0] if improvements else 0.0
-            best_n_nodes = len(best_path) if best_path else 0
-            coverage_pct = best_n_nodes / n_nodes_graph * 100 if best_path else 0.0
-            log_writer.writerow([
-                iteration, seed, n_nodes_graph, n_edges_graph, time_budget,
-                n_improvements, f"{best_dist:.2f}" if best_dist else 0,
-                best_n_nodes, f"{coverage_pct:.2f}",
-                f"{last_improvement_time:.2f}", f"{iter_time:.2f}",
-                json.dumps([(round(t, 2), round(d, 2), n, p) for t, d, n, p in improvements]),
-            ])
-            log_file.flush()
-
-            if best_path:
-                status = portfolio.submit(best_path, best_dist, seed)
-                n_nodes = len(best_path)
-                pct = n_nodes / n_nodes_graph * 100
-                print(
-                    f"  Result: {best_dist/1000:.2f} km | "
-                    f"{n_nodes}/{n_nodes_graph} nodes ({pct:.1f}%) | "
-                    f"{iter_time:.1f}s | {status}"
-                )
-            else:
-                print(f"  Result: no path found | {iter_time:.1f}s")
-
-            print(
-                f"  Portfolio: {len(portfolio.entries)} paths | "
-                f"best: {portfolio.global_best_dist/1000:.2f} km | "
-                f"total time: {total_time/60:.1f}min"
-            )
-            print()
-
-            seed += 1
-
+                minutes = (time.time() - session_start) / 60
+                if path:
+                    status = portfolio.submit(path, dist, seed)
+                    print(f"  seed {seed}: {dist/1000:.2f} km, {len(path)}/{n_nodes} corners ({coverage:.1f}%) | {status}")
+                else:
+                    print(f"  seed {seed}: no route found")
+                print(f"    {len(portfolio.entries)} routes kept | best: {portfolio.global_best_dist/1000:.2f} km"
+                      f" | {minutes:.1f} min")
     except KeyboardInterrupt:
+        pass
+    finally:
         log_file.close()
-        total_time = time.time() - session_start
-        print(f"\n\nStopped after {iteration} iterations ({total_time/60:.1f} minutes)")
-        portfolio.summary()
+
+    print(f"\n\nStopped after {iteration} searches ({(time.time() - session_start)/60:.1f} minutes)")
+    portfolio.summary()
 
 
 if __name__ == "__main__":

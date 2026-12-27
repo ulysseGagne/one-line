@@ -1,15 +1,41 @@
 # one-line
 
-Finds the longest route you can run through a neighborhood without ever retracing your steps — no street segment or intersection used more than once (a longest-simple-path search on the street graph).
+Finds a very long run through a neighborhood that never passes twice at the same place.
 
-Live route: https://ulyssegagne.github.io/one-line/
+**61 km in Cap-Rouge, Québec City, run on March 8, 2026:** https://ulyssegagne.github.io/one-line/
 
-## Running it
+The route never uses a street corner twice, so it never takes the same stretch of street twice either. Finding the longest one possible is an [NP-hard problem](https://en.wikipedia.org/wiki/Longest_path_problem), so the program doesn't try every route: it starts from thousands of random ones and keeps replacing pieces of the best with longer detours.
 
+## Run it on your neighborhood
+
+It needs Python 3.12 or newer.
+
+    git clone https://github.com/ulysseGagne/one-line.git
+    cd one-line
+    python3 -m venv .venv
+    source .venv/bin/activate
     pip install -r requirements.txt
 
-1. Set the neighborhood in `config.py`.
-2. `python prepare.py` — pulls the streets from OpenStreetMap and opens an editing map in the browser. Connect or cut streets, mark start/end, then Export.
-3. `python solve.py` — searches for the longest path and saves routes as GPX under `output/<name>_routes/`. Runs until Ctrl+C, keeping a few good, distinct ones.
+1. **Choose the neighborhood.** In `config.py`, write its full name as [openstreetmap.org](https://www.openstreetmap.org) gives it. It's set to Cap-Rouge, with the edits behind the 61 km, so you can also try it as it is.
+2. **Edit its streets.** `python prepare.py` downloads them and opens a map in your browser. Cut a street you'd rather avoid, draw a path through a park, choose where to start and end. Click Save, then press Ctrl+C in the terminal. You can skip the editing, but it's worth about a third more distance: a cul-de-sac with a footpath at the end becomes a way through.
+3. **Search.** `python solve.py` runs several searches at once until you press Ctrl+C. The routes it keeps are in `output/<neighborhood>_routes/`, as GPX files for a watch or a phone.
 
-Past runs are in `past-runs/`.
+On a 2019 laptop, Cap-Rouge gives a route of 58 km in about four minutes.
+
+## On the map
+
+- **Blue:** a street or a corner the search can use.
+- **Orange:** a dead end. The search will leave it out, unless you connect it to something.
+- **Red:** deleted. Click again to bring it back.
+- **Cyan:** a road you drew, a street you split, or a corner taken from next door (the grey ones).
+- **Green:** a path, to go from one street to another. It doesn't count toward the distance.
+- **Yellow:** two corners so close that the route may seem to cross itself there.
+
+## What's where
+
+- `edits/`: the edits made by hand, one file per neighborhood. Corners go by their OpenStreetMap number and their position, so the edits hold when the map changes.
+- `past-runs/`: the runs, as recorded by the watch.
+- `src/`: the program. `src/solver.py` is the search.
+- `tests/`: `python -m unittest` runs them.
+
+The streets come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © its contributors, under the ODbL.

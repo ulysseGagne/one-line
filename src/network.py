@@ -4,13 +4,15 @@ Download the street network for the main neighborhood (plus a margin buffer),
 tag nodes as main or secondary, and prune dead-ends.
 """
 
-import osmnx as ox
-# import networkx as nx
-import pickle
 import os
+import pickle
 import time
+
+import osmnx as ox
 import requests
 from shapely.geometry import Point
+
+from src.geo import haversine
 
 # overpass-api.de round-robins across backends; when one is down a fresh
 # connection gets [Errno 61] Connection refused. osmnx retries 429/504 on its
@@ -24,7 +26,7 @@ def _graph_from_point_resilient(center, dist, custom_filter):
     for attempt in range(1, OVERPASS_MAX_RETRIES + 1):
         try:
             return ox.graph_from_point(center, dist=dist, custom_filter=custom_filter)
-        except requests.exceptions.ConnectionError as e:
+        except requests.exceptions.RequestException as e:
             if attempt == OVERPASS_MAX_RETRIES:
                 raise
             delay = OVERPASS_RETRY_DELAY * attempt
@@ -43,70 +45,33 @@ def download_graph(main_boundary, custom_filter, margin_meters=500):
 
     main_name = main_boundary["name"]
     main_polygon = main_boundary["polygon"]
+    center = (main_polygon.centroid.y, main_polygon.centroid.x)
 
-    if main_polygon is None:
-        raise ValueError("Main neighborhood polygon is None.")
-
-    # Compute center and radius that covers the polygon + margin
-    centroid = main_polygon.centroid
-    center_lat = centroid.y
-    center_lon = centroid.x
-
-    # Radius = distance from center to farthest polygon corner + margin
+    # Radius = distance from center to the farthest corner of the area + margin
     minx, miny, maxx, maxy = main_polygon.bounds
-    import math, time
-    def _haversine(lat1, lon1, lat2, lon2):
-        R = 6371000
-        dlat = math.radians(lat2 - lat1)
-        dlon = math.radians(lon2 - lon1)
-        a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon/2)**2
-        return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
     corners = [(miny, minx), (miny, maxx), (maxy, minx), (maxy, maxx)]
-    max_dist = max(_haversine(center_lat, center_lon, c[0], c[1]) for c in corners)
-    radius = max_dist + margin_meters
+    radius = max(haversine(*center, *corner) for corner in corners) + margin_meters
 
-    print(f"  Center: ({center_lat:.4f}, {center_lon:.4f}), radius: {radius:.0f}m")
+    print(f"  Center: ({center[0]:.4f}, {center[1]:.4f}), radius: {radius:.0f}m")
 
     # Download (or load from cache)
     ox.settings.use_cache = True
     ox.settings.log_console = False
     t0 = time.time()
-    org_graph = _graph_from_point_resilient(
-        (center_lat, center_lon), radius, custom_filter,
-    )
+    graph = ox.convert.to_undirected(_graph_from_point_resilient(center, radius, custom_filter))
     elapsed = time.time() - t0
-    graph = ox.convert.to_undirected(org_graph)
     cached = "(from cache)" if elapsed < 2 else f"(downloaded in {elapsed:.1f}s)"
     print(f"  {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges {cached}")
 
     # Tag nodes: inside main polygon = main, outside = secondary
-    print(f"  Tagging nodes...")
-    main_count = 0
-    sec_count = 0
-    for n in graph.nodes():
-        pt = Point(graph.nodes[n]["x"], graph.nodes[n]["y"])
-        if main_polygon.contains(pt):
-            graph.nodes[n]["is_main"] = True
-            graph.nodes[n]["neighborhood"] = main_name
-            main_count += 1
-        else:
-            graph.nodes[n]["is_main"] = False
-            graph.nodes[n]["neighborhood"] = "secondary"
-            sec_count += 1
+    for _, data in graph.nodes(data=True):
+        data["is_main"] = main_polygon.contains(Point(data["x"], data["y"]))
+        data["neighborhood"] = main_name if data["is_main"] else "secondary"
 
-    print(f"    Main: {main_count}, Secondary: {sec_count}")
+    main_count = sum(1 for _, main in graph.nodes(data="is_main") if main)
+    print(f"    Main: {main_count}, Secondary: {graph.number_of_nodes() - main_count}")
 
-    # Diagnostic: count boundary-crossing edges
-    cross_edges = 0
-    for u, v in graph.edges():
-        u_main = graph.nodes[u].get("is_main", False)
-        v_main = graph.nodes[v].get("is_main", False)
-        if u_main != v_main:
-            cross_edges += 1
-    print(f"    Boundary-crossing edges (main↔secondary): {cross_edges}")
-
-    return org_graph, graph
-
+    return graph
 
 
 def remove_dead_ends(graph, protected=None):
@@ -123,40 +88,32 @@ def remove_dead_ends(graph, protected=None):
     total_removed = 0
 
     while True:
-        to_remove = []
-        for n in list(graph.nodes()):
-            if n in protected:
-                continue
-            # Count edges excluding self-loops
-            real_deg = sum(1 for _, v in graph.edges(n) if v != n)
-            if real_deg <= 1:
-                to_remove.append(n)
+        to_remove = [
+            n for n in graph
+            if n not in protected and sum(1 for _, v in graph.edges(n) if v != n) <= 1
+        ]
         if not to_remove:
             break
         graph.remove_nodes_from(to_remove)
         total_removed += len(to_remove)
 
-    main_count = sum(1 for n in graph.nodes() if graph.nodes[n].get("is_main"))
-    print(f"  Removed {total_removed} dead-end nodes, {graph.number_of_nodes()} remaining "
-          f"({main_count} main)")
+    print(f"  Removed {total_removed} dead-end nodes, {graph.number_of_nodes()} remaining")
     return graph
 
 
-def save_graph(graph, org_graph, filepath="output/graph.pickle"):
-    """Save the processed graph and original directed graph to disk."""
+def save_graph(graph, filepath):
+    """Save the street network to disk."""
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
-    data = {
-        "graph": graph,
-        "org_graph": org_graph,
-    }
     with open(filepath, "wb") as f:
-        pickle.dump(data, f)
+        pickle.dump(graph, f)
     print(f"  Graph saved to: {filepath}")
 
 
-def load_graph(filepath="output/graph.pickle"):
-    """Load the processed graph and original directed graph from disk."""
+def load_graph(filepath):
+    """Load the street network saved by prepare.py."""
+    if not os.path.exists(filepath):
+        raise SystemExit(f"  {filepath} is missing: run prepare.py first.")
     with open(filepath, "rb") as f:
-        data = pickle.load(f)
+        graph = pickle.load(f)
     print(f"  Graph loaded from: {filepath}")
-    return data["graph"], data["org_graph"]
+    return graph

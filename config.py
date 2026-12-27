@@ -2,9 +2,8 @@
 import re
 import unicodedata
 
-# The main neighborhood to map
-LOCATION = "Pointe-de-Sainte-Foy, Sainte-Foy–Sillery–Cap-Rouge, Quebec, Urban agglomeration of Québec, Capitale-Nationale, Quebec, Canada"
-# openstreetmap.org
+# The neighborhood to map: its full name, copied from openstreetmap.org
+LOCATION = "Cap-Rouge, Sainte-Foy–Sillery–Cap-Rouge, Québec, Canada"
 
 def get_slug():
     """Derive a filename-safe slug from LOCATION (uses first part before comma)."""
@@ -32,6 +31,9 @@ CUSTOM_FILTER = (
 
 # Random seed for reproducibility (starting seed for multi-restart)
 SEED = 1
+
+# How many searches solve.py runs at once. None: half the processors.
+JOBS = None
 
 # How far beyond the main neighborhood boundary to include (meters).
 # This creates a buffer of secondary nodes around the main area.

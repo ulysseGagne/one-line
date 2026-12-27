@@ -3,12 +3,13 @@
 <meta charset="utf-8"/>
 <meta name="referrer" content="no-referrer-when-downgrade"/>
 <title>Route Editor</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
   * { box-sizing: border-box; margin: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   #map { height: 100vh; width: 100vw; }
+  .faded { filter: grayscale(1) contrast(0.7) brightness(1.25); }
 
   .panel {
     position: fixed; top: 12px; right: 12px; z-index: 9999;
@@ -61,6 +62,7 @@
   .stats .c-del { color: #f00; }
   .stats .c-grn { color: #060; }
   .stats .c-blk { color: #000; }
+  .stats .c-yel { color: #ffc21c; }
 
   .export-btn {
     display: block; width: 100%; padding: 12px; margin-top: 12px;
@@ -69,12 +71,15 @@
     text-transform: uppercase; letter-spacing: 0.5px;
   }
   .export-btn:hover { background: #2d2d4e; }
-  .export-btn.exported { background: #4CAF50; }
+  .export-btn.done { background: #4CAF50; }
+  .export-btn.small { background: #333; font-size: 12px; padding: 9px; margin-top: 0; }
+  .btn-row { display: flex; gap: 6px; margin-top: 6px; }
 
   .node-info {
     font-size: 11.5px; color: #999; margin-top: 10px;
     padding-top: 8px; border-top: 1px solid #eee; min-height: 18px;
   }
+  .node-info.warning { color: #f00; }
   .undo-hint {
     font-size: 10px; color: #bbb; text-align: center; margin-top: 6px;
   }
@@ -83,8 +88,13 @@
     font-size: 12px; padding: 6px 10px; border-radius: 6px;
     margin-bottom: 8px; display: none;
   }
-  .selection-bar.visible {
-    display: block; background: #ded; color: #050; border: 1px solid #080;
+  .selection-bar.visible { display: block; }
+  .selection-bar.road { background: #0cc; color: #000; }
+  .selection-bar.path { background: #080; color: #fff; }
+
+  .lost-bar {
+    font-size: 12px; padding: 8px 10px; border-radius: 6px; margin-bottom: 8px;
+    border: 1px solid #f00; color: #c00; cursor: pointer;
   }
 
   .node-label {
@@ -98,10 +108,10 @@
   <div class="panel-header">Route Editor</div>
   <div class="panel-body">
     <div class="mode-grid">
-      <div class="mode-btn active-delete" id="btn-delete" onclick="setMode('delete')">
+      <div class="mode-btn" id="btn-delete" onclick="setMode('delete')">
         <span class="color-dot" style="background:#f00"></span> Delete
       </div>
-      <div class="mode-btn" id="btn-warnings" onclick="toggleWarnings()">
+      <div class="mode-btn active-warnings" id="btn-warnings" onclick="toggleWarnings()">
         <span class="color-dot" style="background:#ffc21c"></span> Warnings
       </div>
       <div class="mode-btn" id="btn-start" onclick="setMode('start')">
@@ -126,21 +136,22 @@
 
     <div class="mode-hint" id="mode-hint"></div>
     <div class="selection-bar" id="selection-bar"></div>
+    <div class="lost-bar" id="lost-bar" style="display:none" onclick="showNextLost()"></div>
 
     <div class="section-label">Summary</div>
     <div class="stats" id="stats"></div>
 
-    <div style="display:flex;gap:6px">
+    <div class="btn-row">
       <button class="export-btn" id="import-btn" onclick="doImport()" style="background:#444">⬆ Import</button>
-      <button class="export-btn" id="export-btn" onclick="doExport()">⬇ Export</button>
+      <button class="export-btn" id="save-btn" onclick="doSave()">⬇ Save</button>
     </div>
     <input type="file" id="import-file" accept=".json" style="display:none" onchange="handleImportFile(event)">
-    <div style="display:flex;gap:6px;margin-top:6px">
-      <button class="export-btn" id="gpx-btn" onclick="doImportGpx()" style="background:#333;font-size:12px;padding:9px;margin-top:0">Import GPX overlay</button>
-      <button class="export-btn" id="btn-map-skin" onclick="cycleMapSkin()" style="background:#333;font-size:12px;padding:9px;margin-top:0">Map: Light</button>
+    <div class="btn-row">
+      <button class="export-btn small" id="gpx-btn" onclick="doImportGpx()">Import GPX overlay</button>
+      <button class="export-btn small" id="btn-map-skin" onclick="cycleMapSkin()"></button>
     </div>
     <input type="file" id="gpx-file" accept=".gpx" multiple style="display:none" onchange="handleGpxFiles(event)">
-    <div class="undo-hint">⌘Z / Ctrl+Z to undo · ⌘⇧Z / Ctrl+⇧Z to redo</div>
+    <div class="undo-hint">⌘Z / Ctrl+Z to undo · ⌘⇧Z / Ctrl+⇧Z to redo<br>Alt+click: Street View</div>
     <div class="node-info" id="node-info">Hover over a node for details</div>
   </div>
 </div>
@@ -149,12 +160,11 @@
 /* ══════════════════════════════════════════════
    DATA
    ══════════════════════════════════════════════ */
-var CENTER         = %%CENTER%%;
-var EDGES          = %%EDGES%%;
-var NODES          = %%NODES%%;
-var SLUG           = "%%SLUG%%";
+var EDGES          = %%EDGES%%;   // [{key, u, v, coords: [[lat, lon], ...]}], coords run from u to v
+var NODES          = %%NODES%%;   // [{id, lat, lon, deg, is_main, neighborhood}], id is the OpenStreetMap number
+var SLUG           = %%SLUG%%;
 var PROXIMITY_DIST = %%PROXIMITY_DISTANCE%%;
-var INITIAL_EDITS  = %%INITIAL_EDITS%%;
+var INITIAL        = %%INITIAL%%; // {edits, lost, unsaved}: edits/<slug>.json, matched to these streets by src/edits.py
 
 /* ══════════════════════════════════════════════
    COLORS
@@ -174,101 +184,100 @@ var C_YELLOW    = "#ffc21c";
    STATE
    ══════════════════════════════════════════════ */
 var mode = "delete";
-var yellowIds    = {};
 var showWarnings = true;
-
-var deletedIds   = {};
-var deletedEdges = {};
-var splitHiddenEdges = {};  // edges hidden because they were split (not shown as red)
-var includedIds  = {};
-var startIds     = {};
-var endIds       = {};
-
-var createdNodes = [];
-var createdEdges = [];
-var nextNewId    = 0;
 var edgeSource   = null;
 
-// Secondary-to-secondary edges not drawn initially; revealed on node inclusion
-var secEdgeData = {};
+// The edits
+var deletedIds       = {};
+var deletedEdges     = {};
+var splitHiddenEdges = {};  // streets replaced by their two halves: hidden, not red
+var includedIds      = {};
+var startIds         = {};
+var endIds           = {};
+var createdNodes     = [];  // {id, lat, lon}
+var createdLines     = [];  // {from_id, to_id, edgeType, coords, parent, deleted, line, hitbox}
+var gpxOverlays      = [];  // {name, coords, line, hitbox}: only drawn, never saved
+var nextNewId        = 0;
 
-// Undo/redo stacks: each entry is {type, ...data to reverse}
+// What follows from them, recomputed by refresh()
+var adjacency  = {};
+var loneIds    = {};  // nothing left around them (red)
+var deadEndIds = {};  // solve.py will remove them (orange)
+var yellowIds  = {};  // too close to another corner
+
 var undoStack = [];
 var redoStack = [];
 var MAX_UNDO  = 200;
-
-// GPX overlays (cosmetic only — not exported/imported/undone)
-var gpxOverlays = []; // [{line, hitbox, name}]
+var unsaved   = false;
 
 // Leaflet
 var markerMap      = {};
 var createdMarkers = {};
 var edgeLineMap    = {};
-var createdLines   = [];
+var secEdgeData    = {};  // streets between two corners next door: drawn once one of them is included
 
 /* ══════════════════════════════════════════════
    MAP
    ══════════════════════════════════════════════ */
-var map = L.map("map").setView(CENTER, 15);
-var currentTileLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>',
-  maxZoom: 20, subdomains: "abcd"
-}).addTo(map);
-var mapSkinIndex = 0;
+var map = L.map("map");
+map.fitBounds(L.latLngBounds(NODES.filter(function(n) { return n.is_main; }).map(function(n) { return [n.lat, n.lon]; })));
+
+var OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+var OSM_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 var mapSkins = [
-  { name: "Light", url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    opts: { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>', maxZoom: 20, subdomains: "abcd" } },
-  { name: "OSM", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    opts: { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 } },
+  // OpenStreetMap's own tiles, faded in the browser: no key to ask for
+  { name: "Light", url: OSM_TILES, opts: { attribution: OSM_CREDIT, className: "faded" } },
+  { name: "OSM", url: OSM_TILES, opts: { attribution: OSM_CREDIT } },
   { name: "Satellite", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    opts: { attribution: 'Esri', maxZoom: 19 } }
+    opts: { attribution: "Esri" } }
 ];
+var mapSkinIndex = -1;
+var currentTileLayer = null;
+
+function cycleMapSkin() {
+  if (currentTileLayer) map.removeLayer(currentTileLayer);
+  mapSkinIndex = (mapSkinIndex + 1) % mapSkins.length;
+  var skin = mapSkins[mapSkinIndex];
+  // Past zoom 19 there are no tiles: stretch the last ones, to edit up close
+  currentTileLayer = L.tileLayer(skin.url, Object.assign({ maxNativeZoom: 19, maxZoom: 21 }, skin.opts)).addTo(map);
+  document.getElementById("btn-map-skin").textContent = "Map: " + skin.name;
+}
+cycleMapSkin();
+
 // GPX overlays render below everything else
-map.createPane('gpxPane');
-map.getPane('gpxPane').style.zIndex = 350;
+map.createPane("gpxPane");
+map.getPane("gpxPane").style.zIndex = 350;
 // Nodes render in a dedicated pane above all edges so clicks always target nodes first
-map.createPane('nodePane');
-map.getPane('nodePane').style.zIndex = 450;
+map.createPane("nodePane");
+map.getPane("nodePane").style.zIndex = 450;
 
 var nodeMainMap = {};
 NODES.forEach(function(n) { nodeMainMap[n.id] = n.is_main; });
 
-// Draw edges
-var edgeKeyCounter = {};
+function drawStreet(e) {
+  var line   = L.polyline(e.coords, { color: C_EDGE_MAIN, weight: 4,  opacity: 1.0 }).addTo(map);
+  var hitbox = L.polyline(e.coords, { color: C_EDGE_MAIN, weight: 18, opacity: 0   }).addTo(map);
+  edgeLineMap[e.key] = { line: line, hitbox: hitbox, u: e.u, v: e.v, coords: e.coords };
+  [line, hitbox].forEach(function(l) {
+    l.on("click", function(ev) { if (ev.originalEvent.altKey) return; onEdgeClick(e.key, ev.latlng); });
+  });
+}
+
 EDGES.forEach(function(e) {
-  var uMain = nodeMainMap[e.u];
-  var vMain = nodeMainMap[e.v];
-  var base = Math.min(e.u, e.v) + "-" + Math.max(e.u, e.v);
-  if (!(base in edgeKeyCounter)) edgeKeyCounter[base] = 0;
-  var key = base + "_" + edgeKeyCounter[base]++;
-  if (!uMain && !vMain) {
-    // Secondary-to-secondary: store for later reveal, don't draw yet
-    secEdgeData[key] = { coords: e.coords, u: e.u, v: e.v };
-    return;
-  }
-  var bothMain = uMain && vMain;
-  var color = bothMain ? C_EDGE_MAIN : C_EDGE_MIX;
-  var line   = L.polyline(e.coords, { color: color, weight: 4,  opacity: 1.0 }).addTo(map);
-  var hitbox = L.polyline(e.coords, { color: color, weight: 18, opacity: 0   }).addTo(map);
-  edgeLineMap[key] = { line: line, hitbox: hitbox, u: e.u, v: e.v, bothMain: bothMain, coords: e.coords };
-  line.on("click",   function(ev) { if (ev.originalEvent.altKey) return; onEdgeClick(key, ev.latlng); });
-  hitbox.on("click", function(ev) { if (ev.originalEvent.altKey) return; onEdgeClick(key, ev.latlng); });
+  if (nodeMainMap[e.u] || nodeMainMap[e.v]) drawStreet(e);
+  else secEdgeData[e.key] = e;
 });
 
-// Draw nodes
 NODES.forEach(function(n) {
-  var color = n.is_main ? C_MAIN : C_SECONDARY;
   var marker = L.circleMarker([n.lat, n.lon], {
-    radius: 7, fillColor: color, color: "#fff", weight: 1, fillOpacity: 1.0, pane: 'nodePane'
+    radius: 7, fillColor: n.is_main ? C_MAIN : C_SECONDARY, color: "#fff", weight: 1, fillOpacity: 1.0, pane: "nodePane"
   }).addTo(map);
   marker.bindTooltip(String(n.id), {
     permanent: false, direction: "top", offset: [0, -6], className: "node-label"
   });
   marker.on("click", function(ev) { if (ev.originalEvent.altKey) return; onNodeClick(n.id); });
   marker.on("mouseover", function() {
-    document.getElementById("node-info").textContent =
-      "Node " + n.id + " | " + n.neighborhood + " | deg: " + n.deg +
-      " | OSM: " + n.osm + " | " + getNodeStatus(n.id);
+    showInfo("Node " + n.id + " | " + n.neighborhood + " | deg: " + n.deg + " | " + getNodeStatus(n.id));
   });
   markerMap[n.id] = marker;
   marker._nodeData = n;
@@ -276,13 +285,13 @@ NODES.forEach(function(n) {
 
 // Map click for add-node mode
 map.on("click", function(e) {
-  // Shift+click → open Google Street View
+  // Alt+click → open Google Street View
   if (e.originalEvent.altKey) {
     var url = "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + e.latlng.lat + "," + e.latlng.lng;
     window.open(url, "_blank");
     return;
   }
-  // Marker clicks set this flag; small timeout to handle race condition
+  // A click on a marker also reaches the map: once is enough
   if (window._markerClickFlag) { window._markerClickFlag = false; return; }
   // Background click clears edge source selection in draw modes
   if ((mode === "draw-road" || mode === "draw-path") && edgeSource !== null) {
@@ -293,8 +302,27 @@ map.on("click", function(e) {
 });
 
 /* ══════════════════════════════════════════════
-   NODE APPEARANCE
+   NODES
    ══════════════════════════════════════════════ */
+function getNodeData(id) {
+  return markerMap[id] ? markerMap[id]._nodeData : null;
+}
+
+function findCreatedNode(id) {
+  return createdNodes.find(function(n) { return n.id === id; }) || null;
+}
+
+function getNodeLatLon(id) {
+  var n = getNodeData(id) || findCreatedNode(id);
+  return n ? [n.lat, n.lon] : null;
+}
+
+function isNodeActive(id) {
+  if (id in deletedIds) return false;
+  var n = getNodeData(id);
+  return !n || n.is_main || id in includedIds;
+}
+
 function getNodeColor(id) {
   if (id in startIds) return C_START;
   if (id in endIds)   return C_END;
@@ -304,73 +332,18 @@ function getNodeColor(id) {
   if (id in yellowIds) return C_YELLOW;     // proximity warning
   if (id in includedIds) return C_CYAN;
   var n = getNodeData(id);
-  if (!n) {
-    // Created node — check if it's a split node
-    var cn = findCreatedNode(id); if (cn && cn.split) return C_CYAN;
-    return getCreatedNodeColor(id);
-  }
-  if (!n.is_main) return C_SECONDARY;
-  return C_MAIN;
+  if (!n) return getCreatedNodeColor(id);
+  return n.is_main ? C_MAIN : C_SECONDARY;
 }
 
 function getCreatedNodeColor(id) {
-  var hasRoad = false, hasPath = false;
-  for (var i = 0; i < createdLines.length; i++) {
-    var cl = createdLines[i];
-    if (cl.from_id === id || cl.to_id === id) {
-      if (cl.edgeType === "path") hasPath = true;
-      else hasRoad = true;
-    }
-  }
-  if (hasRoad) return C_CYAN;
-  if (hasPath) return C_GREEN;
-  return C_DELETED;  // no edges — red (isolated)
-}
-
-function getNodeBorder(id) {
-  if (id in endIds)   return "#333";
-  if (id in startIds) return "#fff";
-  return "#fff";
-}
-
-function getNodeRadius(id) {
-  if (id in startIds || id in endIds) return 9;
-  if (id in deletedIds || id in includedIds) return 7;
-  // Created nodes
-  var n = getNodeData(id);
-  if (!n) return 7;
-  return 7;  // main nodes bumped from 5 → 7
-}
-
-function getNodeBorderWidth(id) {
-  if (id in startIds || id in endIds) return 2.5;
-  return 1;
-}
-
-function updateMarkerStyle(id) {
-  var m = markerMap[id] || createdMarkers[id];
-  if (m) {
-    m.setStyle({
-      fillColor: getNodeColor(id), color: getNodeBorder(id),
-      weight: getNodeBorderWidth(id), radius: getNodeRadius(id)
-    });
-    // Re-apply draw-mode highlight if this node is the current edge source
-    if (edgeSource === id) {
-      m.setStyle({ color: getNodeColor(id), weight: 3, radius: getNodeRadius(id) + 3 });
-    }
-  }
-}
-
-function getNodeData(id) {
-  if (typeof id === "number" && markerMap[id]) return markerMap[id]._nodeData;
-  return null;
-}
-
-function findCreatedNode(id) {
-  for (var i = 0; i < createdNodes.length; i++) {
-    if (createdNodes[i].id === id) return createdNodes[i];
-  }
-  return null;
+  var types = {};
+  createdLines.forEach(function(cl) {
+    if (cl.from_id === id || cl.to_id === id) types[cl.edgeType] = true;
+  });
+  if (types.road) return C_CYAN;
+  if (types.path) return C_GREEN;
+  return C_DELETED;  // no edges
 }
 
 function getNodeStatus(id) {
@@ -382,226 +355,150 @@ function getNodeStatus(id) {
   if (id in yellowIds) return "proximity";
   if (id in includedIds) return "INCLUDED";
   var n = getNodeData(id);
-  if (n && !n.is_main) return "secondary";
   if (!n) return "created";
-  return "main";
+  return n.is_main ? "main" : "secondary";
 }
 
-function isValidForStartEnd(id) {
-  return isNodeActive(id);
+function updateMarkerStyle(id) {
+  var m = markerMap[id] || createdMarkers[id];
+  if (!m) return;
+  var terminal = id in startIds || id in endIds;
+  var style = {
+    fillColor: getNodeColor(id), color: id in endIds ? "#333" : "#fff",
+    weight: terminal ? 2.5 : 1, radius: terminal ? 9 : 7
+  };
+  // The node a new edge starts from stands out
+  if (edgeSource === id) {
+    style.color = style.fillColor; style.weight = 3; style.radius += 3;
+  }
+  setStyleOnce(m, style);
+}
+
+// Restyling a layer costs far more than comparing: only touch what changed
+function setStyleOnce(layer, style) {
+  var look = JSON.stringify(style);
+  if (layer._look === look) return;
+  layer._look = look;
+  layer.setStyle(style);
 }
 
 /* ══════════════════════════════════════════════
-   EDGE APPEARANCE
+   EDGES
    ══════════════════════════════════════════════ */
 function getNodeEffectiveState(id) {
-  if (id in deletedIds) return "deleted";
-  if (id in loneIds) return "deleted";  // lone = effectively deleted
+  if (id in deletedIds || id in loneIds) return "deleted";
   if (id in startIds || id in endIds) return "main";  // start/end exempt from dead-end
   if (id in deadEndIds) return "dead-end";
   if (id in includedIds) return "cyan";
   var n = getNodeData(id);
   if (!n) return "green";
-  if (n.is_main) return "main";
-  return "secondary";
+  return n.is_main ? "main" : "secondary";
 }
 
-function isNodeActive(id) {
-  if (id in deletedIds) return false;
-  var n = getNodeData(id);
-  if (!n) return true;       // created node
-  if (n.is_main) return true;
-  if (id in includedIds) return true;
-  return false;
+function getEdgeStyle(uState, vState, baseColor) {
+  var either = function(state) { return uState === state || vState === state; };
+  var style = { color: baseColor, opacity: 1.0, dashArray: null, weight: 4 };
+  if (either("deleted")) style.color = C_DELETED;
+  else if (either("dead-end")) style.color = C_EDGE_MIX;
+  else if (uState === "secondary" && vState === "secondary") style = { color: "#ccc", opacity: 0.5, weight: 2, dashArray: null };
+  else if (either("secondary")) style.color = C_EDGE_MIX;
+  return style;
 }
 
-function getEdgeColor(uState, vState, baseColor) {
-  if (uState === "deleted" || vState === "deleted")
-    return { color: C_DELETED, opacity: 1.0, dashArray: null, weight: 4 };
-  if (uState === "dead-end" || vState === "dead-end")
-    return { color: C_EDGE_MIX, opacity: 1.0, dashArray: null, weight: 4 };
-  if (uState === "secondary" && vState === "secondary")
-    return { color: "#ccc", opacity: 0.5, weight: 2, dashArray: null };
-  if (uState === "secondary" || vState === "secondary")
-    return { color: C_EDGE_MIX, opacity: 1.0, dashArray: null, weight: 4 };
-  return { color: baseColor, opacity: 1.0, dashArray: null, weight: 4 };
-}
+var DELETED_STYLE = { color: C_DELETED, opacity: 1.0, dashArray: "4 4", weight: 4 };
+var HIDDEN_STYLE  = { opacity: 0, weight: 0 };
 
 function updateEdgeStyle(key) {
   var info = edgeLineMap[key];
-  if (!info) return;
+  var hidden = key in splitHiddenEdges;
+  setStyleOnce(info.hitbox, { opacity: 0, weight: hidden ? 0 : 18 });
 
-  // Split-hidden edge: completely invisible (split sub-edges drawn on top)
-  if (key in splitHiddenEdges) {
-    info.line.setStyle({ opacity: 0, weight: 0 });
-    info.hitbox.setStyle({ opacity: 0, weight: 0 });
-    return;
+  var style;
+  if (hidden) style = HIDDEN_STYLE;
+  else if (key in deletedEdges) style = DELETED_STYLE;
+  else {
+    var uState = getNodeEffectiveState(info.u);
+    var vState = getNodeEffectiveState(info.v);
+    style = getEdgeStyle(uState, vState, uState === "main" && vState === "main" ? C_EDGE_MAIN : C_CYAN);
+    // A loop on one corner is never of any use to the solver
+    if (info.u === info.v && uState !== "deleted" && uState !== "secondary") style.color = C_EDGE_MIX;
   }
-  // Restore hitbox if previously hidden by split
-  info.hitbox.setStyle({ opacity: 0, weight: 18 });
-
-  // Explicitly deleted edge always red dashed
-  if (key in deletedEdges) {
-    info.line.setStyle({ color: C_DELETED, opacity: 1.0, dashArray: "4 4", weight: 4 });
-    return;
-  }
-
-  var uState = getNodeEffectiveState(info.u);
-  var vState = getNodeEffectiveState(info.v);
-
-  // Self-loop edges are always useless (discarded by solver) → orange
-  if (info.u === info.v) {
-    info.line.setStyle({ color: C_EDGE_MIX, opacity: 1.0, dashArray: null, weight: 4 });
-    return;
-  }
-
-  var baseColor = (uState === "main" && vState === "main") ? C_EDGE_MAIN : C_CYAN;
-  var style = getEdgeColor(uState, vState, baseColor);
-  info.line.setStyle(style);
+  setStyleOnce(info.line, style);
 }
 
-function refreshAllEdges() {
-  refreshLoneNodes();
-  Object.keys(edgeLineMap).forEach(updateEdgeStyle);
-  refreshCreatedEdgeStyles();
-  // Refresh all created node colors (edge-dependent)
-  createdNodes.forEach(function(cn) { updateMarkerStyle(cn.id); });
-}
-
-function refreshCreatedEdgeStyles() {
-  createdLines.forEach(function(cl) {
-    if (cl.deleted) {
-      cl.line.setStyle({ color: C_DELETED, opacity: 1.0, dashArray: "4 4", weight: 4 });
-      return;
-    }
-    var fromState = getNodeEffectiveState(cl.from_id);
-    var toState = getNodeEffectiveState(cl.to_id);
-    var baseColor = cl.split ? C_CYAN : (cl.edgeType === "path" ? C_GREEN : C_CYAN);
-    var style = getEdgeColor(fromState, toState, baseColor);
-    style.dashArray = "6 4";  // created edges always dashed
-    cl.line.setStyle(style);
-  });
+function updateCreatedEdgeStyle(cl) {
+  if (cl.deleted) { setStyleOnce(cl.line, DELETED_STYLE); return; }
+  var style = getEdgeStyle(getNodeEffectiveState(cl.from_id), getNodeEffectiveState(cl.to_id),
+                           cl.edgeType === "path" ? C_GREEN : C_CYAN);
+  style.dashArray = "6 4";  // created edges always dashed
+  setStyleOnce(cl.line, style);
 }
 
 function revealSecondaryEdges(id) {
-  // Lazily draw sec-sec edges connected to id (only called when a sec node is included)
   Object.keys(secEdgeData).forEach(function(key) {
-    if (key in edgeLineMap) return;  // already drawn
-    var sec = secEdgeData[key];
-    if (sec.u !== id && sec.v !== id) return;
-    var line   = L.polyline(sec.coords, { color: "#ccc", weight: 2, opacity: 0.5 }).addTo(map);
-    var hitbox = L.polyline(sec.coords, { color: C_EDGE_MIX, weight: 18, opacity: 0  }).addTo(map);
-    edgeLineMap[key] = { line: line, hitbox: hitbox, u: sec.u, v: sec.v, bothMain: false, coords: sec.coords };
-    line.on("click",   function(ev) { if (ev.originalEvent.altKey) return; onEdgeClick(key, ev.latlng); });
-    hitbox.on("click", function(ev) { if (ev.originalEvent.altKey) return; onEdgeClick(key, ev.latlng); });
+    var e = secEdgeData[key];
+    if (key in edgeLineMap || (e.u !== id && e.v !== id)) return;
+    drawStreet(e);
   });
 }
 
-// Track nodes that are visually lone (auto-red) or dead-ends (orange)
-var loneIds    = {};
-var deadEndIds = {};
+/* ══════════════════════════════════════════════
+   REFRESH: every color follows from the edits
+   ══════════════════════════════════════════════ */
+function refresh() {
+  buildAdjacency();
+  findDeadEnds();
+  findProximityWarnings();
+  NODES.forEach(function(n) { updateMarkerStyle(n.id); });
+  createdNodes.forEach(function(n) { updateMarkerStyle(n.id); });
+  Object.keys(edgeLineMap).forEach(updateEdgeStyle);
+  createdLines.forEach(updateCreatedEdgeStyle);
+  refreshStats();
+}
 
-function forEachActiveEdge(id, callback) {
-  var keys = Object.keys(edgeLineMap);
-  for (var i = 0; i < keys.length; i++) {
-    var key = keys[i];
-    if (key in deletedEdges) continue;
-    var info = edgeLineMap[key];
-    var other = null;
-    if (info.u === id) other = info.v;
-    else if (info.v === id) other = info.u;
-    if (other === null) continue;
-    if (other === id) continue;
-    if (callback(other) === true) return;
+function buildAdjacency() {
+  adjacency = {};
+  function link(a, b) {
+    if (a === b || !isNodeActive(a) || !isNodeActive(b)) return;
+    (adjacency[a] = adjacency[a] || []).push(b);
+    (adjacency[b] = adjacency[b] || []).push(a);
   }
-  for (var i = 0; i < createdLines.length; i++) {
-    var cl = createdLines[i];
-    if (cl.deleted) continue;
-    var other = null;
-    if (cl.from_id === id) other = cl.to_id;
-    else if (cl.to_id === id) other = cl.from_id;
-    if (other === null) continue;
-    if (other === id) continue;
-    if (callback(other) === true) return;
-  }
-}
-
-function areNodesConnected(idA, idB) {
-  var found = false;
-  forEachActiveEdge(idA, function(other) {
-    if (other === idB) { found = true; return true; }
+  Object.keys(edgeLineMap).forEach(function(key) {
+    if (!(key in deletedEdges)) link(edgeLineMap[key].u, edgeLineMap[key].v);
   });
-  return found;
-}
-
-function getEffectiveDegree(id) {
-  var deg = 0;
-  forEachActiveEdge(id, function(other) {
-    if (!(other in deletedIds)) deg++;
+  createdLines.forEach(function(cl) {
+    if (!cl.deleted) link(cl.from_id, cl.to_id);
   });
-  return deg;
 }
 
-function refreshLoneNodes() {
-  // Recompute lone (degree 0) and dead-end (degree 1) sets for all active nodes
-  var prevLone    = loneIds;
-  var prevDeadEnd = deadEndIds;
-  loneIds    = {};
+// The same rule as remove_dead_ends() in src/network.py: a corner with one way
+// in or none goes, which can make its neighbor a dead end in turn
+function findDeadEnds() {
+  loneIds = {};
   deadEndIds = {};
+  var gone = {};
+  var degree = {};
+  var ids = [];
+  NODES.forEach(function(n) { if (isNodeActive(n.id)) ids.push(n.id); });
+  createdNodes.forEach(function(n) { ids.push(n.id); });
 
-  // Collect all candidate node IDs
-  var candidates = [];
-  NODES.forEach(function(n) {
-    if (!isNodeActive(n.id)) return;
-    if (n.id in startIds || n.id in endIds) return;
-    candidates.push(n.id);
+  var ends = ids.filter(function(id) {
+    degree[id] = (adjacency[id] || []).length;
+    return degree[id] <= 1;
   });
-  createdNodes.forEach(function(cn) {
-    if (cn.id in startIds || cn.id in endIds) return;
-    candidates.push(cn.id);
-  });
-
-  // Iterative fixed-point: propagate dead-ends until stable
-  var changed = true;
-  var safety = 0;
-  while (changed && safety < 500) {
-    changed = false;
-    safety++;
-    for (var i = 0; i < candidates.length; i++) {
-      var id = candidates[i];
-      if (id in loneIds) continue;  // already classified as lone
-      // Count edges excluding deleted, lone, and dead-end neighbors
-      var deg = 0;
-      forEachActiveEdge(id, function(other) {
-        if (other in deletedIds) return;
-        if (other in loneIds) return;
-        if (other in deadEndIds) return;
-        if (!isNodeActive(other)) return;
-        deg++;
-      });
-      if (deg === 0 && !(id in loneIds)) {
-        loneIds[id] = true;
-        delete deadEndIds[id];
-        changed = true;
-      } else if (deg === 1 && !(id in deadEndIds)) {
-        deadEndIds[id] = true;
-        changed = true;
-      }
-    }
+  while (ends.length) {
+    var id = ends.pop();
+    if (id in gone || id in startIds || id in endIds) continue;
+    gone[id] = true;
+    (adjacency[id] || []).forEach(function(other) {
+      degree[other]--;
+      if (degree[other] <= 1) ends.push(other);
+    });
   }
-
-  // Update markers for changed nodes
-  var allChanged = {};
-  Object.keys(prevLone).forEach(function(id) { allChanged[id] = true; });
-  Object.keys(loneIds).forEach(function(id) { allChanged[id] = true; });
-  Object.keys(prevDeadEnd).forEach(function(id) { allChanged[id] = true; });
-  Object.keys(deadEndIds).forEach(function(id) { allChanged[id] = true; });
-  Object.keys(allChanged).forEach(function(id) {
-    // Created node ids are strings ("new_X"), original node ids are numeric
-    var nodeId = (typeof id === "string" && id.indexOf("new_") === 0) ? id : Number(id);
-    updateMarkerStyle(nodeId);
+  Object.keys(gone).forEach(function(id) {
+    if (degree[id] > 0) deadEndIds[id] = true;
+    else loneIds[id] = true;
   });
-  refreshProximityWarnings();
 }
 
 /* ══════════════════════════════════════════════
@@ -609,92 +506,40 @@ function refreshLoneNodes() {
    ══════════════════════════════════════════════ */
 function toggleWarnings() {
   showWarnings = !showWarnings;
-  var btn = document.getElementById("btn-warnings");
-  btn.className = "mode-btn" + (showWarnings ? " active-warnings" : "");
-  refreshProximityWarnings();
-  refreshStats();
+  document.getElementById("btn-warnings").className = "mode-btn" + (showWarnings ? " active-warnings" : "");
+  refresh();
 }
 
 function getDegreeExcluding(id, excludeId) {
-  var deg = 0;
-  forEachActiveEdge(id, function(other) {
-    if (other === excludeId) return;
-    if (other in deletedIds) return;
-    if (other in loneIds) return;
-    if (other in deadEndIds) return;
-    if (!isNodeActive(other)) return;
-    deg++;
+  return (adjacency[id] || []).filter(function(other) {
+    return other !== excludeId && !(other in loneIds) && !(other in deadEndIds);
+  }).length;
+}
+
+function findProximityWarnings() {
+  yellowIds = {};
+  if (!showWarnings) return;
+
+  var active = [];
+  NODES.concat(createdNodes).forEach(function(n) {
+    if (!isNodeActive(n.id) || n.id in loneIds || n.id in deadEndIds || n.id in startIds || n.id in endIds) return;
+    active.push(n);
   });
-  return deg;
-}
-
-function isSplitNode(id) {
-  var cn = findCreatedNode(id); return cn ? !!cn.split : false;
-}
-
-function refreshProximityWarnings() {
-  var prevYellow = yellowIds;
-  var newYellow = {};
-
-  if (showWarnings) {
-    // Build list of active nodes (not deleted/lone/deadEnd/start/end)
-    var active = [];
-    NODES.forEach(function(n) {
-      if (!isNodeActive(n.id)) return;
-      if (n.id in loneIds || n.id in deadEndIds ||
-          n.id in startIds || n.id in endIds) return;
-      active.push(n.id);
-    });
-    createdNodes.forEach(function(cn) {
-      if (cn.id in deletedIds || cn.id in loneIds || cn.id in deadEndIds ||
-          cn.id in startIds || cn.id in endIds) return;
-      active.push(cn.id);
-    });
-
-    for (var i = 0; i < active.length; i++) {
-      for (var j = i + 1; j < active.length; j++) {
-        var a = getNodeLatLon(active[i]);
-        var b = getNodeLatLon(active[j]);
-        if (!a || !b) continue;
-
-        // Quick lat/lon pre-filter (slightly larger than PROXIMITY_DIST)
-        var preFilter = PROXIMITY_DIST * 0.000011;
-        if (Math.abs(a[0] - b[0]) > preFilter) continue;
-        if (Math.abs(a[1] - b[1]) > preFilter) continue;
-
-        // Condition B: within PROXIMITY_DIST meters
-        if (haversine(a[0], a[1], b[0], b[1]) >= PROXIMITY_DIST) continue;
-
-        var idI = active[i], idJ = active[j];
-        var connected = areNodesConnected(idI, idJ);
-
-        if (!connected) {
-          // Condition C: not connected → yellow
-          newYellow[idI] = true;
-          newYellow[idJ] = true;
-        } else {
-          // Condition D+E: connected but both have degree > 1
-          // (excluding edges between them, loops, and red/orange edges)
-          // Split nodes are pass-through (degree 2), so excluding partner yields exactly 1
-          if (getDegreeExcluding(idI, idJ) >= 2 && getDegreeExcluding(idJ, idI) >= 2) {
-            newYellow[idI] = true;
-            newYellow[idJ] = true;
-          }
-        }
+  // Quick lat/lon pre-filter: a degree of latitude is 111 km, one of longitude less
+  var maxLat = PROXIMITY_DIST / 111000;
+  for (var i = 0; i < active.length; i++) {
+    for (var j = i + 1; j < active.length; j++) {
+      var a = active[i], b = active[j];
+      if (Math.abs(a.lat - b.lat) > maxLat) continue;
+      if (haversine(a.lat, a.lon, b.lat, b.lon) >= PROXIMITY_DIST) continue;
+      // Two corners of one street are only too close when both lead elsewhere
+      var connected = (adjacency[a.id] || []).indexOf(b.id) >= 0;
+      if (!connected || (getDegreeExcluding(a.id, b.id) >= 2 && getDegreeExcluding(b.id, a.id) >= 2)) {
+        yellowIds[a.id] = true;
+        yellowIds[b.id] = true;
       }
     }
   }
-
-  yellowIds = newYellow;
-
-  // Diff and update only changed markers
-  var changed = {};
-  Object.keys(prevYellow).forEach(function(id) { if (!(id in newYellow)) changed[id] = true; });
-  Object.keys(newYellow).forEach(function(id) { if (!(id in prevYellow)) changed[id] = true; });
-  Object.keys(changed).forEach(function(id) {
-    var nodeId = (typeof id === "string" && id.indexOf("new_") === 0) ? id : Number(id);
-    updateMarkerStyle(nodeId);
-  });
 }
 
 /* ══════════════════════════════════════════════
@@ -714,236 +559,81 @@ function setMode(m) {
   mode = m;
   window._markerClickFlag = false;
   clearEdgeSource();
-  var modes = ["delete", "add-node", "draw-road", "draw-path", "split", "start", "end"];
-  modes.forEach(function(b) {
-    var el = document.getElementById("btn-" + b);
-    if (el) el.className = "mode-btn" + (b === m ? " active-" + b : "");
+  Object.keys(HINTS).forEach(function(b) {
+    document.getElementById("btn-" + b).className = "mode-btn" + (b === m ? " active-" + b : "");
   });
   document.getElementById("mode-hint").innerHTML = HINTS[m];
   map.getContainer().style.cursor = (m === "add-node" || m === "draw-road" || m === "draw-path" || m === "split") ? "crosshair" : "";
 }
-setMode("delete");
-document.getElementById("btn-warnings").className = "mode-btn active-warnings";
 
 /* ══════════════════════════════════════════════
-   UNDO
+   UNDO: the whole state, before each change
    ══════════════════════════════════════════════ */
-function pushUndo(action) {
-  undoStack.push(action);
-  if (undoStack.length > MAX_UNDO) undoStack.shift();
-  redoStack = [];  // new user action clears redo history
+function snapshot() {
+  var copy = function(o) { return Object.assign({}, o); };
+  return {
+    deletedIds: copy(deletedIds), deletedEdges: copy(deletedEdges), splitHiddenEdges: copy(splitHiddenEdges),
+    includedIds: copy(includedIds), startIds: copy(startIds), endIds: copy(endIds),
+    createdNodes: createdNodes.slice(),
+    createdLines: createdLines.map(function(cl) {
+      return { from_id: cl.from_id, to_id: cl.to_id, edgeType: cl.edgeType, coords: cl.coords, parent: cl.parent, deleted: cl.deleted };
+    }),
+    gpxOverlays: gpxOverlays.map(function(o) { return { name: o.name, coords: o.coords }; })
+  };
 }
 
-document.addEventListener("keydown", function(e) {
-  if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "z" || e.key === "Z")) {
-    e.preventDefault();
-    doRedo();
-  } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "z") {
-    e.preventDefault();
-    doUndo();
-  }
-});
+function restore(s) {
+  clearEdgeSource();
+  Object.keys(createdMarkers).forEach(function(id) { map.removeLayer(createdMarkers[id]); });
+  createdLines.concat(gpxOverlays).forEach(removeLayers);
+  createdMarkers = {}; createdNodes = []; createdLines = []; gpxOverlays = [];
+
+  deletedIds = s.deletedIds; deletedEdges = s.deletedEdges; splitHiddenEdges = s.splitHiddenEdges;
+  includedIds = s.includedIds; startIds = s.startIds; endIds = s.endIds;
+  s.createdNodes.forEach(addCreatedNode);
+  s.createdLines.forEach(addCreatedLine);
+  s.gpxOverlays.forEach(addGpxOverlay);
+  Object.keys(includedIds).forEach(function(id) { revealSecondaryEdges(Number(id)); });
+  refresh();
+}
+
+function removeLayers(o) {
+  map.removeLayer(o.line);
+  map.removeLayer(o.hitbox);
+}
+
+// Call before any change to the edits
+function remember() {
+  undoStack.push(snapshot());
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack = [];
+  unsaved = true;
+}
 
 function doUndo() {
   if (!undoStack.length) return;
-  var a = undoStack.pop();
-  var redoAction = a;  // default: same action re-pushed for redo
-
-  if (a.type === "delete-node") {
-    delete deletedIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "restore-node") {
-    deletedIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "delete-edge") {
-    delete deletedEdges[a.key];
-    updateEdgeStyle(a.key);
-  } else if (a.type === "restore-edge") {
-    deletedEdges[a.key] = true;
-    updateEdgeStyle(a.key);
-  } else if (a.type === "include") {
-    delete includedIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "uninclude") {
-    includedIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "add-start") {
-    delete startIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "remove-start") {
-    startIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "add-end") {
-    delete endIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "remove-end") {
-    endIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-  } else if (a.type === "delete-split-edge") {
-    // Undo delete: restore the split edge
-    setCreatedEdgeDeleted(a.from_id, a.to_id, false);
-    refreshAllEdges();
-  } else if (a.type === "restore-split-edge") {
-    // Undo restore: re-delete the split edge
-    setCreatedEdgeDeleted(a.from_id, a.to_id, true);
-    refreshAllEdges();
-  } else if (a.type === "create-node") {
-    // Capture node data before removing so redo can re-create it
-    var nodeData = findCreatedNode(a.id);
-    redoAction = { type: "create-node", id: a.id, nodeData: nodeData };
-    removeCreatedNodeNoUndo(a.id);
-  } else if (a.type === "create-edge") {
-    removeCreatedEdge(a.from_id, a.to_id);
-    refreshAllEdges();
-  } else if (a.type === "delete-created-edge") {
-    // Restore the deleted edge
-    addCreatedEdgeNoUndo(a.from_id, a.to_id, { edgeType: a.edgeType });
-    refreshAllEdges();
-  } else if (a.type === "remove-created-node") {
-    // Re-create the node
-    _recreateNode(a.nodeData, a.edgeData);
-    refreshAllEdges();
-  } else if (a.type === "split") {
-    // Remove sub-edges + split node, restore original edge
-    removeCreatedNodeNoUndo(a.newId);
-    delete deletedEdges[a.key];
-    delete splitHiddenEdges[a.key];
-    refreshAllEdges();
-  } else if (a.type === "split-created") {
-    // Remove sub-edges + split node, restore original created edge
-    removeCreatedNodeNoUndo(a.newId);
-    addCreatedEdgeNoUndo(a.fromId, a.toId, { split: a.wasSplit, coords: a.oldCoords, edgeType: a.edgeType });
-    refreshAllEdges();
-  } else if (a.type === "delete-gpx") {
-    addGpxOverlay(a.coords, a.name);
-  }
-
-  redoStack.push(redoAction);
-  refreshStats();
+  redoStack.push(snapshot());
+  restore(undoStack.pop());
+  unsaved = true;
 }
 
 function doRedo() {
   if (!redoStack.length) return;
-  var a = redoStack.pop();
-
-  if (a.type === "delete-node") {
-    deletedIds[a.id] = true;
-    if (a.id in startIds) delete startIds[a.id];
-    if (a.id in endIds) delete endIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "restore-node") {
-    delete deletedIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "delete-edge") {
-    deletedEdges[a.key] = true;
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "restore-edge") {
-    delete deletedEdges[a.key];
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "include") {
-    includedIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "uninclude") {
-    delete includedIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "add-start") {
-    startIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "remove-start") {
-    delete startIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "add-end") {
-    endIds[a.id] = true;
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "remove-end") {
-    delete endIds[a.id];
-    updateMarkerStyle(a.id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "delete-split-edge") {
-    // Redo delete: re-delete the split edge
-    setCreatedEdgeDeleted(a.from_id, a.to_id, true);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "restore-split-edge") {
-    // Redo restore: un-delete the split edge
-    setCreatedEdgeDeleted(a.from_id, a.to_id, false);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "create-node") {
-    // Re-create the node (nodeData was captured at undo time)
-    if (a.nodeData) _recreateNode(a.nodeData, []);
-    undoStack.push({ type: "create-node", id: a.id });
-  } else if (a.type === "create-edge") {
-    addCreatedEdgeNoUndo(a.from_id, a.to_id, { edgeType: a.edgeType });
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "delete-created-edge") {
-    // Re-delete: find and remove the edge
-    removeCreatedEdge(a.from_id, a.to_id);
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "remove-created-node") {
-    removeCreatedNodeNoUndo(a.id);
-    undoStack.push(a);
-  } else if (a.type === "split") {
-    // Re-apply split: hide original edge, recreate node + sub-edges
-    deletedEdges[a.key] = true;
-    splitHiddenEdges[a.key] = true;
-    createdNodes.push(a.nodeData);
-    addCreatedMarker(a.newId, a.nodeData.lat, a.nodeData.lon, "Split node");
-    addCreatedEdgeNoUndo(a.u, a.newId, { split: true, coords: a.coordsBefore, edgeType: "road" });
-    addCreatedEdgeNoUndo(a.newId, a.v, { split: true, coords: a.coordsAfter, edgeType: "road" });
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "split-created") {
-    // Re-apply split on created edge: remove restored edge, recreate split node + sub-edges
-    removeCreatedEdge(a.fromId, a.toId);
-    createdNodes.push(a.nodeData);
-    addCreatedMarker(a.newId, a.nodeData.lat, a.nodeData.lon, "Split node");
-    addCreatedEdgeNoUndo(a.fromId, a.newId, { split: true, coords: a.coordsBefore, edgeType: a.edgeType });
-    addCreatedEdgeNoUndo(a.newId, a.toId, { split: true, coords: a.coordsAfter, edgeType: a.edgeType });
-    refreshAllEdges();
-    undoStack.push(a);
-  } else if (a.type === "delete-gpx") {
-    // Redo: remove the last gpx overlay matching this name/coords
-    for (var gi = gpxOverlays.length - 1; gi >= 0; gi--) {
-      if (gpxOverlays[gi].name === a.name) {
-        map.removeLayer(gpxOverlays[gi].line);
-        map.removeLayer(gpxOverlays[gi].hitbox);
-        gpxOverlays.splice(gi, 1);
-        break;
-      }
-    }
-    undoStack.push(a);
-  }
-
-  refreshStats();
+  undoStack.push(snapshot());
+  restore(redoStack.pop());
+  unsaved = true;
 }
+
+document.addEventListener("keydown", function(e) {
+  if (!e.metaKey && !e.ctrlKey) return;
+  var key = e.key.toLowerCase();
+  if (key === "z") { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
+  if (key === "s") { e.preventDefault(); doSave(); }
+});
+
+window.addEventListener("beforeunload", function(e) {
+  if (unsaved) e.preventDefault();
+});
 
 /* ══════════════════════════════════════════════
    CLICK HANDLERS
@@ -953,604 +643,313 @@ function onNodeClick(id) {
   if (mode === "delete")    handleDelete(id);
   else if (mode === "add-node")  handleAddNode(id);
   else if (mode === "draw-road" || mode === "draw-path") handleDrawEdge(id);
-  else if (mode === "start") handleStart(id);
-  else if (mode === "end")   handleEnd(id);
-  refreshStats();
+  else if (mode === "start") toggleTerminal(id, startIds, endIds);
+  else if (mode === "end")   toggleTerminal(id, endIds, startIds);
 }
 
 function onEdgeClick(key, latlng) {
   if (mode === "delete") {
-    toggleDeletedEdge(key);
-    refreshStats();
-  } else if (mode === "split" && latlng) {
-    splitEdge(key, latlng);
-    refreshStats();
+    remember();
+    toggle(deletedEdges, key);
+    refresh();
+  } else if (mode === "split") {
+    if (key in deletedEdges) { flashWarning("Cannot split a deleted edge"); return; }
+    var info = edgeLineMap[key];
+    splitAt(latlng, { from_id: info.u, to_id: info.v, coords: info.coords, edgeType: "road", parent: key }, function() {
+      deletedEdges[key] = true;
+      splitHiddenEdges[key] = true;
+    });
   }
+}
+
+function onCreatedEdgeClick(cl, latlng) {
+  if (mode === "delete") {
+    remember();
+    // Half of a street turns red, like a street; a drawn edge just goes
+    if (cl.parent) cl.deleted = !cl.deleted;
+    else removeCreatedLine(cl);
+    refresh();
+  } else if (mode === "split") {
+    if (cl.deleted) { flashWarning("Cannot split a deleted edge"); return; }
+    splitAt(latlng, cl, function() { removeCreatedLine(cl); });
+  }
+}
+
+function toggle(set, key) {
+  if (key in set) delete set[key];
+  else set[key] = true;
 }
 
 /* ── DELETE ── */
 function handleDelete(id) {
-  // Created node? remove it entirely
-  if (typeof id === "string" && id.startsWith("new_")) {
-    removeCreatedNode(id);
-    return;
-  }
   var n = getNodeData(id);
-  if (n && !n.is_main && id in includedIds) {
-    delete includedIds[id];
-    if (id in startIds) delete startIds[id];
-    if (id in endIds) delete endIds[id];
-    pushUndo({ type: "uninclude", id: id });
-    updateMarkerStyle(id);
-    refreshAllEdges();
-    return;
-  }
-  if (!n || !n.is_main) return;
-
-  if (id in deletedIds) {
-    delete deletedIds[id];
-    pushUndo({ type: "restore-node", id: id });
-  } else {
-    deletedIds[id] = true;
-    // Remove from start/end if present
-    if (id in startIds) { delete startIds[id]; }
-    if (id in endIds)   { delete endIds[id]; }
-    pushUndo({ type: "delete-node", id: id });
-  }
-  updateMarkerStyle(id);
-  refreshAllEdges();
-}
-
-function toggleDeletedEdge(key) {
-  if (!(key in edgeLineMap)) return;
-  if (key in deletedEdges) {
-    delete deletedEdges[key];
-    pushUndo({ type: "restore-edge", key: key });
-  } else {
-    deletedEdges[key] = true;
-    pushUndo({ type: "delete-edge", key: key });
-  }
-  refreshAllEdges();
+  if (n && !n.is_main && !(id in includedIds)) return;
+  remember();
+  delete startIds[id];
+  delete endIds[id];
+  if (!n) removeCreatedNode(id);                  // a node made by hand just goes
+  else if (id in includedIds) delete includedIds[id];  // one from next door turns grey again
+  else toggle(deletedIds, id);
+  refresh();
 }
 
 /* ── ADD NODE (include secondary nodes; map click creates new nodes) ── */
 function handleAddNode(id) {
   var n = getNodeData(id);
-  if (n && !n.is_main) {
-    // Toggle include for secondary (grey) nodes
-    if (id in includedIds) {
-      delete includedIds[id];
-      pushUndo({ type: "uninclude", id: id });
-    } else {
-      includedIds[id] = true;
-      revealSecondaryEdges(id);  // lazily draw sec-sec edges touching this node
-      pushUndo({ type: "include", id: id });
-    }
-    updateMarkerStyle(id);
-    refreshAllEdges();
-  }
-  // Clicking a main or created node in add-node mode does nothing
+  if (!n || n.is_main) return;
+  remember();
+  toggle(includedIds, id);
+  if (id in includedIds) revealSecondaryEdges(id);
+  else { delete startIds[id]; delete endIds[id]; }
+  refresh();
 }
 
 /* ── DRAW ROAD / DRAW PATH (click two nodes to connect them) ── */
 function handleDrawEdge(id) {
-  var edgeType = (mode === "draw-path") ? "path" : "road";
-  var modeColor = (edgeType === "path") ? "#080" : "#0cc";
+  if (edgeSource === id) { clearEdgeSource(); return; }
+  var previous = edgeSource;
+  var edgeType = mode === "draw-path" ? "path" : "road";
+  if (previous !== null) {
+    remember();
+    addCreatedLine({ from_id: previous, to_id: id, edgeType: edgeType, coords: [getNodeLatLon(previous), getNodeLatLon(id)] });
+  }
+  // The next edge starts where this one ends
+  edgeSource = id;
+  refresh();
   var bar = document.getElementById("selection-bar");
-  if (edgeSource === null) {
-    edgeSource = id;
-    highlightEdgeSource(id, true);
-    bar.className = "selection-bar visible";
-    bar.textContent = "Edge from: " + id + " → click another node";
-    bar.style.background = modeColor;
-    bar.style.color = (edgeType === "path") ? "#fff" : "#000";
-    bar.style.borderColor = modeColor;
-  } else {
-    if (edgeSource === id) {
-      clearEdgeSource();
-    } else {
-      addCreatedEdge(edgeSource, id, edgeType);
-      // Advance selection to the target node
-      highlightEdgeSource(edgeSource, false);
-      edgeSource = id;
-      highlightEdgeSource(id, true);
-      bar.textContent = "Edge from: " + id + " → click another node (click source to deselect)";
-      bar.style.background = modeColor;
-      bar.style.color = (edgeType === "path") ? "#fff" : "#000";
-      bar.style.borderColor = modeColor;
-    }
-  }
-}
-
-function highlightEdgeSource(id, on) {
-  var m = markerMap[id] || createdMarkers[id];
-  if (m) {
-    if (on) {
-      m.setStyle({ color: getNodeColor(id), weight: 3, radius: getNodeRadius(id) + 3 });
-    } else {
-      m.setStyle({ color: getNodeBorder(id), weight: getNodeBorderWidth(id), radius: getNodeRadius(id) });
-    }
-  }
+  bar.className = "selection-bar visible " + edgeType;
+  bar.textContent = "Edge from: " + id + " → click another node" + (previous === null ? "" : " (click source to deselect)");
 }
 
 function clearEdgeSource() {
-  if (edgeSource !== null) highlightEdgeSource(edgeSource, false);
+  var id = edgeSource;
   edgeSource = null;
-  var bar = document.getElementById("selection-bar");
-  bar.className = "selection-bar";
-  bar.style.background = "";
-  bar.style.color = "";
-  bar.style.borderColor = "";
+  if (id !== null) updateMarkerStyle(id);
+  document.getElementById("selection-bar").className = "selection-bar";
 }
 
-/* ── START (multi) ── */
-function handleStart(id) {
-  if (!isValidForStartEnd(id)) return;
-
-  // If it's currently an end, remove from end first
-  if (id in endIds) {
-    delete endIds[id];
-  }
-
-  if (id in startIds) {
-    delete startIds[id];
-    pushUndo({ type: "remove-start", id: id });
-  } else {
-    startIds[id] = true;
-    pushUndo({ type: "add-start", id: id });
-  }
-  updateMarkerStyle(id);
-  refreshAllEdges();
-}
-
-/* ── END (multi) ── */
-function handleEnd(id) {
-  if (!isValidForStartEnd(id)) return;
-
-  if (id in startIds) {
-    delete startIds[id];
-  }
-
-  if (id in endIds) {
-    delete endIds[id];
-    pushUndo({ type: "remove-end", id: id });
-  } else {
-    endIds[id] = true;
-    pushUndo({ type: "add-end", id: id });
-  }
-  updateMarkerStyle(id);
-  refreshAllEdges();
+/* ── START / END (multi) ── */
+function toggleTerminal(id, set, other) {
+  if (!isNodeActive(id)) return;
+  remember();
+  delete other[id];
+  toggle(set, id);
+  refresh();
 }
 
 /* ══════════════════════════════════════════════
    CREATED NODES & EDGES
    ══════════════════════════════════════════════ */
+function showInfo(text) {
+  document.getElementById("node-info").textContent = text;
+}
+
 function flashWarning(msg) {
   var el = document.getElementById("node-info");
-  var prev = el.textContent;
-  el.style.color = "#f00";
+  el.classList.add("warning");
   el.textContent = "⚠ " + msg;
-  setTimeout(function() { el.style.color = ""; el.textContent = prev; }, 1500);
+  clearTimeout(flashWarning.timer);
+  flashWarning.timer = setTimeout(function() {
+    el.classList.remove("warning");
+    el.textContent = "";
+  }, 6000);
 }
 
 function checkNodeProximity(lat, lon) {
   var MIN_DIST = 5;
-  for (var i = 0; i < NODES.length; i++) {
-    if (haversine(lat, lon, NODES[i].lat, NODES[i].lon) < MIN_DIST) {
-      flashWarning("Too close to existing node " + NODES[i].id);
-      return false;
-    }
-  }
-  for (var i = 0; i < createdNodes.length; i++) {
-    if (haversine(lat, lon, createdNodes[i].lat, createdNodes[i].lon) < MIN_DIST) {
-      flashWarning("Too close to created node " + createdNodes[i].id);
-      return false;
-    }
-  }
-  return true;
+  var near = NODES.concat(createdNodes).find(function(n) { return haversine(lat, lon, n.lat, n.lon) < MIN_DIST; });
+  if (near) flashWarning("Too close to node " + near.id);
+  return !near;
 }
 
 function createNewNode(lat, lon) {
   if (!checkNodeProximity(lat, lon)) return;
+  remember();
+  addCreatedNode({ id: "new_" + nextNewId, lat: lat, lon: lon });
+  refresh();
+}
 
-  var id = "new_" + nextNewId;
-  nextNewId++;
-  createdNodes.push({ id: id, lat: lat, lon: lon });
-
-  addCreatedMarker(id, lat, lon, "Created node");
-  pushUndo({ type: "create-node", id: id });
-  refreshStats();
+function addCreatedNode(n) {
+  createdNodes.push(n);
+  nextNewId = Math.max(nextNewId, Number(n.id.replace("new_", "")) + 1);
+  var marker = L.circleMarker([n.lat, n.lon], {
+    radius: 7, fillColor: C_CYAN, color: "#fff", weight: 1, fillOpacity: 1.0, pane: "nodePane"
+  }).addTo(map);
+  marker.bindTooltip(n.id, { permanent: false, direction: "top", offset: [0, -6], className: "node-label" });
+  marker.on("click", function(ev) { if (ev.originalEvent.altKey) return; onNodeClick(n.id); });
+  marker.on("mouseover", function() {
+    showInfo("Node " + n.id + " | lat: " + n.lat.toFixed(5) + " lon: " + n.lon.toFixed(5) + " | " + getNodeStatus(n.id));
+  });
+  createdMarkers[n.id] = marker;
 }
 
 function removeCreatedNode(id) {
-  // Save data for undo
-  var nodeData = findCreatedNode(id);
-  var edgeData = [];
-  createdLines.forEach(function(cl) {
-    if (cl.from_id === id || cl.to_id === id) {
-      edgeData.push({ from_id: cl.from_id, to_id: cl.to_id, edgeType: cl.edgeType });
-    }
-  });
-  pushUndo({ type: "remove-created-node", id: id, nodeData: nodeData, edgeData: edgeData });
-  removeCreatedNodeNoUndo(id);
-  refreshStats();
-}
-
-function removeCreatedNodeNoUndo(id) {
-  if (createdMarkers[id]) { map.removeLayer(createdMarkers[id]); delete createdMarkers[id]; }
+  map.removeLayer(createdMarkers[id]);
+  delete createdMarkers[id];
   createdNodes = createdNodes.filter(function(n) { return n.id !== id; });
-  var toRemove = [];
-  createdLines.forEach(function(cl, idx) {
-    if (cl.from_id === id || cl.to_id === id) {
-      map.removeLayer(cl.line);
-      if (cl.hitbox) map.removeLayer(cl.hitbox);
-      toRemove.push(idx);
-    }
+  var parents = {};
+  createdLines.slice().forEach(function(cl) {
+    if (cl.from_id !== id && cl.to_id !== id) return;
+    if (cl.parent) parents[cl.parent] = true;
+    removeCreatedLine(cl);
   });
-  for (var i = toRemove.length - 1; i >= 0; i--) {
-    createdEdges.splice(toRemove[i], 1);
-    createdLines.splice(toRemove[i], 1);
-  }
-  if (id in startIds) delete startIds[id];
-  if (id in endIds) delete endIds[id];
-  refreshAllEdges();
-}
-
-function removeCreatedEdge(fromId, toId) {
-  for (var i = createdLines.length - 1; i >= 0; i--) {
-    if (createdLines[i].from_id === fromId && createdLines[i].to_id === toId) {
-      map.removeLayer(createdLines[i].line);
-      if (createdLines[i].hitbox) map.removeLayer(createdLines[i].hitbox);
-      createdEdges.splice(i, 1);
-      createdLines.splice(i, 1);
-      return true;
-    }
-  }
-  return false;
-}
-
-function setCreatedEdgeDeleted(fromId, toId, deleted) {
-  for (var i = 0; i < createdLines.length; i++) {
-    var cl = createdLines[i];
-    if (cl.from_id === fromId && cl.to_id === toId && cl.deleted !== deleted) {
-      cl.deleted = deleted;
-      return true;
-    }
-  }
-  return false;
-}
-
-function addCreatedMarker(id, lat, lon, label) {
-  var marker = L.circleMarker([lat, lon], {
-    radius: 7, fillColor: C_CYAN, color: "#fff", weight: 1.5, fillOpacity: 1.0, pane: 'nodePane'
-  }).addTo(map);
-  marker.bindTooltip(id, { permanent: false, direction: "top", offset: [0, -6], className: "node-label" });
-  marker.on("click", function(ev) { if (ev.originalEvent.altKey) return; onNodeClick(id); });
-  marker.on("mouseover", function() {
-    document.getElementById("node-info").textContent =
-      label + " " + id + " | lat: " + lat.toFixed(5) + " lon: " + lon.toFixed(5);
+  // With both its halves gone, a street shows again, in red: one click brings it back
+  Object.keys(parents).forEach(function(key) {
+    if (!createdLines.some(function(cl) { return cl.parent === key; })) delete splitHiddenEdges[key];
   });
-  createdMarkers[id] = marker;
-  return marker;
 }
 
-function _recreateNode(nodeData, edgeData) {
-  if (!nodeData) return;
-  createdNodes.push(nodeData);
-  addCreatedMarker(nodeData.id, nodeData.lat, nodeData.lon, "Created node");
-  // Recreate edges
-  edgeData.forEach(function(ed) { addCreatedEdgeNoUndo(ed.from_id, ed.to_id, { edgeType: ed.edgeType }); });
-}
-
-function getNodeLatLon(id) {
-  if (typeof id === "number" && markerMap[id]) {
-    var n = markerMap[id]._nodeData;
-    return [n.lat, n.lon];
-  }
-  if (typeof id === "string") {
-    for (var i = 0; i < createdNodes.length; i++) {
-      if (createdNodes[i].id === id) return [createdNodes[i].lat, createdNodes[i].lon];
-    }
-  }
-  return null;
-}
-
-function addCreatedEdge(fromId, toId, edgeType) {
-  edgeType = edgeType || "road";
-  addCreatedEdgeNoUndo(fromId, toId, { edgeType: edgeType });
-  pushUndo({ type: "create-edge", from_id: fromId, to_id: toId, edgeType: edgeType });
-  refreshAllEdges();  // endpoints may no longer be isolated
-  refreshStats();
-}
-
-function addCreatedEdgeNoUndo(fromId, toId, opts) {
-  opts = opts || {};
-  var a = getNodeLatLon(fromId);
-  var b = getNodeLatLon(toId);
-  if (!a || !b) return;
-  var coords = opts.coords || [a, b];
-  var edgeType = opts.edgeType || "road";
-  var color  = opts.split ? C_CYAN : (edgeType === "path" ? C_GREEN : C_CYAN);
-  var line   = L.polyline(coords, { color: color, weight: 4,  opacity: 1.0, dashArray: "6 4" }).addTo(map);
-  var hitbox = L.polyline(coords, { color: color, weight: 18, opacity: 0   }).addTo(map);
-  var cl = { line: line, hitbox: hitbox, from_id: fromId, to_id: toId, split: opts.split, edgeType: edgeType, coords: coords };
-  createdEdges.push({ from_id: fromId, to_id: toId, edgeType: edgeType });
+function addCreatedLine(e) {
+  var color = e.edgeType === "path" ? C_GREEN : C_CYAN;
+  var cl = {
+    from_id: e.from_id, to_id: e.to_id, edgeType: e.edgeType, coords: e.coords, parent: e.parent, deleted: !!e.deleted,
+    line:   L.polyline(e.coords, { color: color, weight: 4,  opacity: 1.0, dashArray: "6 4" }).addTo(map),
+    hitbox: L.polyline(e.coords, { color: color, weight: 18, opacity: 0   }).addTo(map)
+  };
   createdLines.push(cl);
-  line.on("click",   function(ev) { if (ev.originalEvent.altKey) return; L.DomEvent.stopPropagation(ev); onCreatedEdgeClick(cl, ev.latlng); });
-  hitbox.on("click", function(ev) { if (ev.originalEvent.altKey) return; L.DomEvent.stopPropagation(ev); onCreatedEdgeClick(cl, ev.latlng); });
+  [cl.line, cl.hitbox].forEach(function(l) {
+    l.on("click", function(ev) {
+      if (ev.originalEvent.altKey) return;
+      L.DomEvent.stopPropagation(ev);
+      onCreatedEdgeClick(cl, ev.latlng);
+    });
+  });
 }
 
-function onCreatedEdgeClick(cl, latlng) {
-  if (mode === "delete") {
-    deleteCreatedEdge(cl);
-    refreshStats();
-  } else if (mode === "split" && latlng) {
-    splitCreatedEdge(cl, latlng);
-    refreshStats();
-  }
-}
-
-function deleteCreatedEdge(cl) {
-  if (cl.split) {
-    // Split sub-edge: toggle deleted flag (show red) instead of removing
-    if (cl.deleted) {
-      cl.deleted = false;
-      pushUndo({ type: "restore-split-edge", from_id: cl.from_id, to_id: cl.to_id });
-    } else {
-      cl.deleted = true;
-      pushUndo({ type: "delete-split-edge", from_id: cl.from_id, to_id: cl.to_id });
-    }
-    refreshAllEdges();
-  } else {
-    map.removeLayer(cl.line);
-    if (cl.hitbox) map.removeLayer(cl.hitbox);
-    var idx = createdLines.indexOf(cl);
-    if (idx >= 0) {
-      createdEdges.splice(idx, 1);
-      createdLines.splice(idx, 1);
-    }
-    pushUndo({ type: "delete-created-edge", from_id: cl.from_id, to_id: cl.to_id, edgeType: cl.edgeType });
-    refreshAllEdges();
-  }
+function removeCreatedLine(cl) {
+  removeLayers(cl);
+  createdLines = createdLines.filter(function(other) { return other !== cl; });
 }
 
 /* ══════════════════════════════════════════════
    SPLIT
    ══════════════════════════════════════════════ */
-function closestPointOnSegment(px, py, ax, ay, bx, by) {
-  var dx = bx - ax, dy = by - ay;
-  var lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return { x: ax, y: ay, t: 0 };
-  var t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-  return { x: ax + t * dx, y: ay + t * dy, t: t };
-}
-
 function closestPointOnPolyline(latlng, coords) {
-  // coords: array of [lat, lon]
-  var px = latlng.lng, py = latlng.lat;
-  var bestDist = Infinity, bestPt = null, bestSegIdx = 0;
+  // Longitudes shrink toward the poles: compare in one unit
+  var k = Math.cos(latlng.lat * Math.PI / 180);
+  var best = { dist: Infinity };
   for (var i = 0; i < coords.length - 1; i++) {
     var a = coords[i], b = coords[i + 1];
-    var cp = closestPointOnSegment(px, py, a[1], a[0], b[1], b[0]);
-    var dx = cp.x - px, dy = cp.y - py;
-    var dist = dx * dx + dy * dy;
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestPt = [cp.y, cp.x];  // [lat, lon]
-      bestSegIdx = i;
-    }
+    var dy = b[0] - a[0], dx = (b[1] - a[1]) * k;
+    var lenSq = dx * dx + dy * dy;
+    var t = lenSq ? ((latlng.lat - a[0]) * dy + (latlng.lng - a[1]) * k * dx) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    var pt = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    var dist = Math.pow(latlng.lat - pt[0], 2) + Math.pow((latlng.lng - pt[1]) * k, 2);
+    if (dist < best.dist) best = { dist: dist, pt: pt, segIdx: i };
   }
-  return { pt: bestPt, segIdx: bestSegIdx };
+  return best;
 }
 
-function splitEdge(key, latlng) {
-  var info = edgeLineMap[key];
-  if (!info) return;
-  if (key in deletedEdges) { flashWarning("Cannot split a deleted edge"); return; }
+// Replace an edge by two halves that keep its shape, with a new node between them
+function splitAt(latlng, edge, removeOriginal) {
+  var cut = closestPointOnPolyline(latlng, edge.coords);
+  if (!checkNodeProximity(cut.pt[0], cut.pt[1])) return;
+  remember();
+  removeOriginal();
 
-  var coords = info.coords;
-  // Ensure coords run u→v before slicing
-  var uPos = getNodeLatLon(info.u);
-  var vPos = getNodeLatLon(info.v);
-  if (uPos && vPos) {
-    var dStartU = haversine(coords[0][0], coords[0][1], uPos[0], uPos[1]);
-    var dStartV = haversine(coords[0][0], coords[0][1], vPos[0], vPos[1]);
-    if (dStartV < dStartU) {
-      coords = coords.slice().reverse();
-    }
-  }
-  var result = closestPointOnPolyline(latlng, coords);
-  if (!result.pt) return;
-
-  var lat = result.pt[0], lon = result.pt[1];
-  if (!checkNodeProximity(lat, lon)) return;
-
-  var newId = "new_" + nextNewId;
-  nextNewId++;
-
-  var coordsBefore = coords.slice(0, result.segIdx + 1).concat([result.pt]);
-  var coordsAfter  = [result.pt].concat(coords.slice(result.segIdx + 1));
-
-  // Mark original edge hidden (split edges replace it visually)
-  deletedEdges[key] = true;
-  splitHiddenEdges[key] = true;
-  updateEdgeStyle(key);
-
-  // Create split node
-  var nodeData = { id: newId, lat: lat, lon: lon, split: true };
-  createdNodes.push(nodeData);
-  addCreatedMarker(newId, lat, lon, "Split node");
-
-  // Add two sub-edges
-  addCreatedEdgeNoUndo(info.u, newId, { split: true, coords: coordsBefore, edgeType: "road" });
-  addCreatedEdgeNoUndo(newId, info.v, { split: true, coords: coordsAfter, edgeType: "road" });
-
-
-  pushUndo({
-    type: "split",
-    key: key,
-    newId: newId,
-    nodeData: nodeData,
-    u: info.u,
-    v: info.v,
-    coordsBefore: coordsBefore,
-    coordsAfter: coordsAfter
-  });
-  refreshAllEdges();
-}
-
-function splitCreatedEdge(cl, latlng) {
-  var coords = cl.coords || [getNodeLatLon(cl.from_id), getNodeLatLon(cl.to_id)];
-  // Ensure coords run from_id→to_id before slicing
-  if (coords.length > 2) {
-    var fromPos = getNodeLatLon(cl.from_id);
-    var toPos = getNodeLatLon(cl.to_id);
-    if (fromPos && toPos) {
-      var dStartFrom = haversine(coords[0][0], coords[0][1], fromPos[0], fromPos[1]);
-      var dStartTo = haversine(coords[0][0], coords[0][1], toPos[0], toPos[1]);
-      if (dStartTo < dStartFrom) {
-        coords = coords.slice().reverse();
-      }
-    }
-  }
-  var result = closestPointOnPolyline(latlng, coords);
-  if (!result.pt) return;
-
-  var lat = result.pt[0], lon = result.pt[1];
-  if (!checkNodeProximity(lat, lon)) return;
-
-  var newId = "new_" + nextNewId;
-  nextNewId++;
-
-  var coordsBefore = coords.slice(0, result.segIdx + 1).concat([result.pt]);
-  var coordsAfter  = [result.pt].concat(coords.slice(result.segIdx + 1));
-
-  // Save original edge info before removal
-  var fromId = cl.from_id;
-  var toId = cl.to_id;
-  var wasSplit = cl.split;
-  var oldCoords = cl.coords;
-  var oldEdgeType = cl.edgeType;
-
-  // Remove the original created edge
-  map.removeLayer(cl.line);
-  if (cl.hitbox) map.removeLayer(cl.hitbox);
-  var idx = createdLines.indexOf(cl);
-  if (idx >= 0) {
-    createdEdges.splice(idx, 1);
-    createdLines.splice(idx, 1);
-  }
-
-  // Create split node
-  var nodeData = { id: newId, lat: lat, lon: lon, split: true };
-  createdNodes.push(nodeData);
-  addCreatedMarker(newId, lat, lon, "Split node");
-
-  // Add two sub-edges
-  addCreatedEdgeNoUndo(fromId, newId, { split: true, coords: coordsBefore, edgeType: oldEdgeType });
-  addCreatedEdgeNoUndo(newId, toId, { split: true, coords: coordsAfter, edgeType: oldEdgeType });
-
-
-  pushUndo({
-    type: "split-created",
-    newId: newId,
-    nodeData: nodeData,
-    fromId: fromId,
-    toId: toId,
-    wasSplit: wasSplit,
-    oldCoords: oldCoords,
-    edgeType: oldEdgeType,
-    coordsBefore: coordsBefore,
-    coordsAfter: coordsAfter
-  });
-  refreshAllEdges();
+  var id = "new_" + nextNewId;
+  addCreatedNode({ id: id, lat: cut.pt[0], lon: cut.pt[1] });
+  addCreatedLine({ from_id: edge.from_id, to_id: id, edgeType: edge.edgeType, parent: edge.parent,
+                   coords: edge.coords.slice(0, cut.segIdx + 1).concat([cut.pt]) });
+  addCreatedLine({ from_id: id, to_id: edge.to_id, edgeType: edge.edgeType, parent: edge.parent,
+                   coords: [cut.pt].concat(edge.coords.slice(cut.segIdx + 1)) });
+  refresh();
 }
 
 /* ══════════════════════════════════════════════
    STATS
    ══════════════════════════════════════════════ */
 function refreshStats() {
-  var nDelN = Object.keys(deletedIds).length;
-  var nDelE = Object.keys(deletedEdges).length;
-  var nCre  = createdNodes.length;
-  var nEdg  = createdEdges.length;
-  var nInc  = Object.keys(includedIds).length;
-  var nSt   = Object.keys(startIds).length;
-  var nEn   = Object.keys(endIds).length;
-
-  var html = "";
-  html += '<span class="c-del num">' + nDelN + '</span> deleted nodes, ';
-  html += '<span class="c-del num">' + nDelE + '</span> deleted edges<br>';
-  html += '<span class="c-grn num">' + nCre + '</span> created nodes, ';
-  html += '<span class="c-grn num">' + nEdg + '</span> created edges, ';
-  html += '<span class="c-grn num">' + nInc + '</span> included<br>';
-  var nYel = Object.keys(yellowIds).length;
-  html += 'Start: <span class="c-blk num">' + (nSt ? nSt + " nodes" : "—") + '</span> · ';
-  html += 'End: <span class="c-blk num">' + (nEn ? nEn + " nodes" : "—") + '</span>';
-  if (nYel > 0) html += '<br><span style="color:#ffc21c" class="num">' + nYel + '</span> proximity warnings';
-
+  var count = function(set) { return Object.keys(set).length; };
+  var num = function(n, color) { return '<span class="num ' + color + '">' + n + '</span>'; };
+  var nSplit = count(splitHiddenEdges);
+  var html = num(count(deletedIds), "c-del") + " deleted nodes, " +
+             num(count(deletedEdges) - nSplit, "c-del") + " deleted edges<br>" +
+             num(createdNodes.length, "c-grn") + " created nodes, " +
+             num(createdLines.length, "c-grn") + " created edges, " +
+             num(count(includedIds), "c-grn") + " included<br>" +
+             "Start: " + num(count(startIds) || "—", "c-blk") + " · End: " + num(count(endIds) || "—", "c-blk");
+  var nYellow = count(yellowIds);
+  if (nYellow) html += "<br>" + num(nYellow, "c-yel") + " proximity warnings";
   document.getElementById("stats").innerHTML = html;
 }
-refreshStats();
 
 /* ══════════════════════════════════════════════
-   EXPORT
+   SAVE: the format is described in src/edits.py
    ══════════════════════════════════════════════ */
-function doExport() {
-  var edgesWithLength = [];
-  for (var i = 0; i < createdEdges.length; i++) {
-    var cl = createdLines[i];
-    if (cl && cl.deleted) continue;  // skip soft-deleted split sub-edges
-    var e = createdEdges[i];
-    var edgeType = e.edgeType || "road";
-    var coords = cl ? cl.coords : null;
-    var length;
-    if (edgeType === "path") {
-      length = 0;
-    } else if (coords && coords.length > 2) {
-      length = polylineLength(coords);
-    } else {
-      var a = getNodeLatLon(e.from_id);
-      var b = getNodeLatLon(e.to_id);
-      length = (a && b) ? haversine(a[0], a[1], b[0], b[1]) : 0;
-    }
-    var out = { from_id: e.from_id, to_id: e.to_id, length: Math.round(length * 100) / 100, type: edgeType };
-    if (coords && coords.length > 2) out.coords = coords;
-    edgesWithLength.push(out);
-  }
-
-  var createdNodesOut = createdNodes.map(function(n) {
-    return { id: parseInt(n.id.replace("new_", "")), lat: n.lat, lon: n.lon };
-  });
-
-  var deletedEdgesOut = Object.keys(deletedEdges).map(function(key) {
-    var parts = key.split("_");
-    var uv = parts[0].split("-");
-    return { u: parseInt(uv[0]), v: parseInt(uv[1]), idx: parseInt(parts[1]) };
-  });
-
-  var payload = {
-    deleted_ids:   Object.keys(deletedIds).map(Number).sort(function(a,b){return a-b;}),
-    deleted_edges: deletedEdgesOut,
-    created_nodes: createdNodesOut,
-    created_edges: edgesWithLength,
-    included_ids:  Object.keys(includedIds).map(Number).sort(function(a,b){return a-b;}),
-    start_ids:     Object.keys(startIds).map(function(x){ return isNaN(x) ? x : Number(x); }),
-    end_ids:       Object.keys(endIds).map(function(x){ return isNaN(x) ? x : Number(x); }),
-    split_hidden_edges: Object.keys(splitHiddenEdges)
+function toFile() {
+  var corners = {};
+  var round = function(pt) { return [Number(pt[0].toFixed(7)), Number(pt[1].toFixed(7))]; };
+  var corner = function(id) {
+    if (typeof id === "string" && id.indexOf("new_") === 0) return id;
+    id = Number(id);
+    corners[id] = round(getNodeLatLon(id));
+    return id;
   };
+  var street = function(key) {
+    var e = edgeLineMap[key];
+    return { u: corner(e.u), v: corner(e.v), at: round(midpoint(e.coords)) };
+  };
+  var edge = function(cl) {
+    var e = { from: corner(cl.from_id), to: corner(cl.to_id) };
+    if (cl.coords.length > 2) e.coords = cl.coords.map(round);
+    if (cl.deleted) e.deleted = true;
+    return e;
+  };
+  return {
+    corners: corners,
+    deleted_nodes: Object.keys(deletedIds).map(corner),
+    deleted_edges: Object.keys(deletedEdges).filter(function(key) { return !(key in splitHiddenEdges); }).map(street),
+    split_edges: Object.keys(splitHiddenEdges).map(function(key) {
+      var pieces = createdLines.filter(function(cl) { return cl.parent === key; }).map(edge);
+      return Object.assign(street(key), { pieces: pieces });
+    }),
+    included_nodes: Object.keys(includedIds).map(corner),
+    created_nodes: createdNodes.map(function(n) {
+      var at = round([n.lat, n.lon]);
+      return { id: n.id, lat: at[0], lon: at[1] };
+    }),
+    created_edges: createdLines.filter(function(cl) { return !cl.parent; }).map(function(cl) {
+      return Object.assign(edge(cl), { type: cl.edgeType });
+    }),
+    start_nodes: Object.keys(startIds).map(corner),
+    end_nodes: Object.keys(endIds).map(corner)
+  };
+}
 
-  var json = JSON.stringify(payload, null, 2);
-  var blob = new Blob([json], { type: "application/json" });
-  var url = URL.createObjectURL(blob);
-  var a = document.createElement("a");
-  a.href = url; a.download = SLUG + "_edits.json";
-  document.body.appendChild(a); a.click();
-  document.body.removeChild(a); URL.revokeObjectURL(url);
+function post(address, body) {
+  return fetch(address, { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
+    .then(function(response) {
+      return response.json().then(function(answer) {
+        if (!response.ok) throw new Error(answer.error);
+        return answer;
+      });
+    });
+}
 
-  var btn = document.getElementById("export-btn");
-  btn.textContent = "✓ Exported!"; btn.classList.add("exported");
-  setTimeout(function() { btn.textContent = "⬇ Export"; btn.classList.remove("exported"); }, 2000);
+function flashButton(id, text) {
+  var btn = document.getElementById(id);
+  btn.dataset.label = btn.dataset.label || btn.textContent;
+  btn.textContent = text;
+  btn.classList.add("done");
+  setTimeout(function() { btn.textContent = btn.dataset.label; btn.classList.remove("done"); }, 2000);
+}
+
+function doSave() {
+  var body = JSON.stringify(toFile());
+  return post("/edits", body).then(function() {
+    unsaved = false;
+    flashButton("save-btn", "✓ Saved");
+  }).catch(function() {
+    // prepare.py was stopped: don't lose the work
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+    a.download = SLUG + ".json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    flashWarning("prepare.py has stopped, so " + a.download + " went to your downloads. Move it to edits/.");
+  });
 }
 
 /* ══════════════════════════════════════════════
@@ -1563,138 +962,59 @@ function doImport() {
 function handleImportFile(event) {
   var file = event.target.files[0];
   if (!file) return;
-  var reader = new FileReader();
-  reader.onload = function(e) {
-    try {
-      var data = JSON.parse(e.target.result);
-      applyImport(data);
-      var btn = document.getElementById("import-btn");
-      btn.textContent = "✓ Imported!";
-      setTimeout(function() { btn.textContent = "⬆ Import"; }, 2000);
-    } catch (err) {
-      alert("Invalid JSON file: " + err.message);
-    }
-  };
-  reader.readAsText(file);
+  file.text().then(function(body) { return post("/import", body); }).then(function() {
+    // prepare.py matches the file to these streets, and gives the page again with it
+    location.reload();
+  }).catch(function(err) {
+    flashWarning("Can't import " + file.name + ": " + err.message);
+  });
   event.target.value = ""; // reset so same file can be re-imported
 }
 
-function applyImport(data) {
-  // Reset all state
-  deletedIds = {};
-  deletedEdges = {};
-  splitHiddenEdges = {};
-  includedIds = {};
-  startIds = {};
-  endIds = {};
-  undoStack = [];
-  redoStack = [];
-
-  // Remove all created nodes/edges
-  Object.keys(createdMarkers).forEach(function(id) {
-    map.removeLayer(createdMarkers[id]);
+function applyEdits(matched) {
+  var set = function(list) {
+    var result = {};
+    list.forEach(function(name) { result[name] = true; });
+    return result;
+  };
+  var e = matched.edits;
+  restore({
+    deletedIds: set(e.deleted_nodes),
+    deletedEdges: set(e.deleted_edges.concat(e.split_edges)),
+    splitHiddenEdges: set(e.split_edges),
+    includedIds: set(e.included_nodes),
+    startIds: set(e.start_nodes),
+    endIds: set(e.end_nodes),
+    createdNodes: e.created_nodes,
+    createdLines: e.created_edges.map(function(c) {
+      return { from_id: c.from, to_id: c.to, edgeType: c.type, coords: c.coords, parent: c.parent, deleted: c.deleted };
+    }),
+    gpxOverlays: []
   });
-  createdMarkers = {};
-  createdLines.forEach(function(cl) { map.removeLayer(cl.line); });
-  createdLines = [];
-  createdNodes = [];
-  createdEdges = [];
-
-  // Apply deleted nodes
-  (data.deleted_ids || []).forEach(function(id) {
-    deletedIds[id] = true;
-  });
-
-  // Apply deleted edges
-  (data.deleted_edges || []).forEach(function(de) {
-    if ('idx' in de) {
-      var key = Math.min(de.u, de.v) + "-" + Math.max(de.u, de.v) + "_" + de.idx;
-      if (key in edgeLineMap) deletedEdges[key] = true;
-    } else {
-      // Backward compat: old format without idx → delete all edges between pair
-      var base = Math.min(de.u, de.v) + "-" + Math.max(de.u, de.v);
-      Object.keys(edgeLineMap).forEach(function(k) {
-        if (k.split("_")[0] === base) deletedEdges[k] = true;
-      });
-    }
-  });
-
-  // Apply included nodes (also reveal their sec-sec edges)
-  (data.included_ids || []).forEach(function(id) {
-    includedIds[id] = true;
-    revealSecondaryEdges(id);
-  });
-
-  // Apply created nodes
-  (data.created_nodes || []).forEach(function(cn) {
-    createNewNodeFromImport(cn.id, cn.lat, cn.lon);
-  });
-
-  // Apply created edges
-  (data.created_edges || []).forEach(function(ce) {
-    addCreatedEdgeNoUndo(ce.from_id, ce.to_id, { edgeType: ce.type || "road", coords: ce.coords });
-  });
-
-  // Restore split-hidden edges
-  if (data.split_hidden_edges) {
-    // New format: explicit list
-    data.split_hidden_edges.forEach(function(key) {
-      if (key in edgeLineMap) splitHiddenEdges[key] = true;
-    });
-  } else {
-    // Old files: heuristic — a deleted edge is split-hidden if created edges
-    // form a path from u to v through created nodes
-    var adj = {};
-    createdEdges.forEach(function(ce) {
-      var f = String(ce.from_id), t = String(ce.to_id);
-      if (!adj[f]) adj[f] = [];
-      if (!adj[t]) adj[t] = [];
-      adj[f].push(t);
-      adj[t].push(f);
-    });
-    Object.keys(deletedEdges).forEach(function(key) {
-      var parts = key.split("_");
-      var uv = parts[0].split("-");
-      var u = String(parseInt(uv[0]));
-      var v = String(parseInt(uv[1]));
-      // BFS from u to v through created nodes only
-      var visited = {};
-      var queue = [u];
-      visited[u] = true;
-      var found = false;
-      while (queue.length > 0 && !found) {
-        var curr = queue.shift();
-        var neighbors = adj[curr] || [];
-        for (var i = 0; i < neighbors.length; i++) {
-          var nb = neighbors[i];
-          if (nb === v) { found = true; break; }
-          if (!visited[nb] && nb.indexOf("new_") === 0) {
-            visited[nb] = true;
-            queue.push(nb);
-          }
-        }
-      }
-      if (found) splitHiddenEdges[key] = true;
-    });
-  }
-
-  // Apply start/end nodes (support both old single and new multi format)
-  var starts = data.start_ids || (data.start_id != null ? [data.start_id] : []);
-  var ends = data.end_ids || (data.end_id != null ? [data.end_id] : []);
-  starts.forEach(function(id) { startIds[id] = true; });
-  ends.forEach(function(id) { endIds[id] = true; });
-
-  // Refresh everything
-  NODES.forEach(function(n) { updateMarkerStyle(n.id); });
-  refreshAllEdges();
-  refreshStats();
+  lostEdits = matched.lost;
+  showLostEdits();
+  unsaved = matched.unsaved;
 }
 
-function createNewNodeFromImport(idx, lat, lon) {
-  var id = "new_" + idx;
-  if (idx >= nextNewId) nextNewId = idx + 1;
-  createdNodes.push({ id: id, lat: lat, lon: lon });
-  addCreatedMarker(id, lat, lon, "Created node");
+// Edits that have no place anymore: OpenStreetMap changed there
+var lostEdits = [];
+var lostIndex = -1;
+var lostMarker = null;
+
+function showLostEdits() {
+  var bar = document.getElementById("lost-bar");
+  bar.style.display = lostEdits.length ? "" : "none";
+  bar.textContent = (lostEdits.length === 1 ? "1 edit no longer fits" : lostEdits.length + " edits no longer fit") + " the streets → show where";
+  lostIndex = -1;
+}
+
+function showNextLost() {
+  lostIndex = (lostIndex + 1) % lostEdits.length;
+  var lost = lostEdits[lostIndex];
+  if (lostMarker) map.removeLayer(lostMarker);
+  lostMarker = L.circleMarker(lost.at, { radius: 26, color: C_DELETED, weight: 3, fill: false, interactive: false, pane: "nodePane" }).addTo(map);
+  map.setView(lost.at, 18);
+  document.getElementById("lost-bar").textContent = (lostIndex + 1) + " of " + lostEdits.length + ": " + lost.what + (lostEdits.length > 1 ? " → next" : "");
 }
 
 /* ══════════════════════════════════════════════
@@ -1704,81 +1024,44 @@ function doImportGpx() {
   document.getElementById("gpx-file").click();
 }
 
-function cycleMapSkin() {
-  map.removeLayer(currentTileLayer);
-  mapSkinIndex = (mapSkinIndex + 1) % mapSkins.length;
-  var skin = mapSkins[mapSkinIndex];
-  currentTileLayer = L.tileLayer(skin.url, skin.opts).addTo(map);
-  document.getElementById("btn-map-skin").textContent = 'Map: ' + skin.name;
-}
-
 function handleGpxFiles(event) {
-  var files = event.target.files;
-  if (!files.length) return;
-  for (var i = 0; i < files.length; i++) {
-    (function(file) {
-      var reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          var segments = parseGpx(e.target.result);
-          for (var s = 0; s < segments.length; s++) {
-            addGpxOverlay(segments[s], file.name);
-          }
-        } catch (err) {
-          alert("Error parsing GPX file " + file.name + ": " + err.message);
-        }
-      };
-      reader.readAsText(file);
-    })(files[i]);
-  }
+  Array.from(event.target.files).forEach(function(file) {
+    file.text().then(function(xml) {
+      var segments = parseGpx(xml);
+      if (!segments.length) { flashWarning("No track in " + file.name); return; }
+      remember();
+      segments.forEach(function(coords) { addGpxOverlay({ name: file.name, coords: coords }); });
+    });
+  });
   event.target.value = "";
 }
 
 function parseGpx(xmlString) {
-  var parser = new DOMParser();
-  var doc = parser.parseFromString(xmlString, "application/xml");
-  var segments = [];
-  var trksegs = doc.getElementsByTagName("trkseg");
-  for (var s = 0; s < trksegs.length; s++) {
-    var coords = [];
-    var trkpts = trksegs[s].getElementsByTagName("trkpt");
-    for (var i = 0; i < trkpts.length; i++) {
-      var lat = parseFloat(trkpts[i].getAttribute("lat"));
-      var lon = parseFloat(trkpts[i].getAttribute("lon"));
-      if (!isNaN(lat) && !isNaN(lon)) coords.push([lat, lon]);
-    }
-    if (coords.length > 0) segments.push(coords);
-  }
-  return segments;
+  var doc = new DOMParser().parseFromString(xmlString, "application/xml");
+  return Array.from(doc.getElementsByTagName("trkseg")).map(function(seg) {
+    return Array.from(seg.getElementsByTagName("trkpt")).map(function(pt) {
+      return [parseFloat(pt.getAttribute("lat")), parseFloat(pt.getAttribute("lon"))];
+    }).filter(function(pt) { return !isNaN(pt[0]) && !isNaN(pt[1]); });
+  }).filter(function(coords) { return coords.length > 1; });
 }
 
-function addGpxOverlay(coords, name) {
-  var line = L.polyline(coords, {
-    color: "#000", weight: 3, opacity: 0.6, interactive: false, pane: "gpxPane"
-  }).addTo(map);
-
-  var hitbox = L.polyline(coords, {
-    color: "#000", weight: 16, opacity: 0, interactive: true, pane: "gpxPane"
-  }).addTo(map);
-
-  var overlay = { line: line, hitbox: hitbox, name: name };
+function addGpxOverlay(o) {
+  var overlay = {
+    name: o.name, coords: o.coords,
+    line:   L.polyline(o.coords, { color: "#000", weight: 3, opacity: 0.6, interactive: false, pane: "gpxPane" }).addTo(map),
+    hitbox: L.polyline(o.coords, { color: "#000", weight: 16, opacity: 0, pane: "gpxPane" }).addTo(map)
+  };
   gpxOverlays.push(overlay);
-
-  hitbox.on("click", function(ev) {
-    if (ev.originalEvent.altKey) return;
-    if (mode === "delete") {
-      map.removeLayer(line);
-      map.removeLayer(hitbox);
-      var idx = gpxOverlays.indexOf(overlay);
-      if (idx >= 0) gpxOverlays.splice(idx, 1);
-      pushUndo({ type: "delete-gpx", coords: coords, name: name });
-      refreshStats();
-    }
+  overlay.hitbox.on("click", function(ev) {
+    if (ev.originalEvent.altKey || mode !== "delete") return;
+    remember();
+    removeLayers(overlay);
+    gpxOverlays = gpxOverlays.filter(function(other) { return other !== overlay; });
   });
 }
 
 /* ══════════════════════════════════════════════
-   HAVERSINE
+   GEOMETRY
    ══════════════════════════════════════════════ */
 function haversine(lat1, lon1, lat2, lon2) {
   var R = 6371000;
@@ -1790,19 +1073,23 @@ function haversine(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function polylineLength(coords) {
-  var total = 0;
-  for (var i = 0; i < coords.length - 1; i++) {
-    total += haversine(coords[i][0], coords[i][1], coords[i+1][0], coords[i+1][1]);
+function midpoint(coords) {
+  var steps = coords.slice(1).map(function(b, i) { return haversine(coords[i][0], coords[i][1], b[0], b[1]); });
+  var half = steps.reduce(function(sum, d) { return sum + d; }, 0) / 2;
+  for (var i = 0; i < steps.length; i++) {
+    if (steps[i] && half <= steps[i]) {
+      var t = half / steps[i], a = coords[i], b = coords[i + 1];
+      return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    }
+    half -= steps[i];
   }
-  return total;
+  return coords[coords.length - 1];
 }
 
 /* ══════════════════════════════════════════════
-   AUTO-IMPORT (pre-loaded edits from backend)
+   START
    ══════════════════════════════════════════════ */
-if (INITIAL_EDITS !== null) { applyImport(INITIAL_EDITS); }
-// Always compute dead-end/lone status on initial load
-refreshAllEdges();
+setMode("delete");
+applyEdits(INITIAL);
 </script>
 </body></html>
