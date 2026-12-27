@@ -26,7 +26,7 @@
   [data-look="nuit"] {
     --paper: #15181c; --ink: #ececec; --soft: #a5a5a5; --hairline: #333; --link: #6cb6ff;
     --water: #1f262d; --street: #3b4148; --line: #ffb000; --trace: #ffb000; --runner: #fff;
-    --dead: #5ab8ff; --third: #ff8a5c;
+    --dead: #5ab8ff; --third: #ff8a5c; color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
@@ -36,7 +36,7 @@
   a { color: var(--link); text-underline-offset: .15em; }
   a:hover { text-decoration-thickness: 2px; }
 
-  h1 { margin: 0; font-size: clamp(1.9rem, 1.2rem + 2.6vw, 4rem); line-height: 1.1; letter-spacing: -.02em; }
+  h1 { margin: 0; font-size: clamp(1.9rem, 1.2rem + 2.6vw, 4rem); line-height: 1.1; letter-spacing: -.02em; text-wrap: balance; }
   .intro { margin: 0; font-size: 1.0625rem; text-wrap: pretty; }
 
   /* The map: its frame is the neighborhood; the river runs past it, to the edges of the window */
@@ -91,6 +91,7 @@
   .only { opacity: 0; pointer-events: none; }
   [data-show="left-out"] .on-left-out, [data-show="search"] .on-search, [data-show="run"] .on-run { opacity: 1; }
   [data-show="left-out"] .progress { opacity: 0; }
+  [data-show="left-out"] .player { visibility: hidden; }
   [data-show="search"] :is(.progress, .trace) { opacity: 0; }
 
   /* Phone: the title and the map make the first screen. With a section open, the map
@@ -105,6 +106,7 @@
   .player { position: absolute; left: 1.25rem; right: 1.25rem; bottom: .5rem; }
   .intro { padding: 1rem 0 1.25rem; }
   .rest { padding-bottom: 2.5rem; }
+  details { scroll-margin: 53vh 0 1rem; }
 
   /* Computer: the map fills the window, and the text sits in its empty corner */
   @media (min-width: 52rem) and (min-aspect-ratio: 1/1) {
@@ -114,6 +116,7 @@
     h1 { grid-row: 1; justify-self: start; max-width: 11em; padding-top: clamp(1.5rem, 9vh, 6rem); }
     .intro { grid-row: 2; width: 23rem; padding: 1rem 0 1.75rem; }
     .rest { grid-row: 3; width: 23rem; }
+    details { scroll-margin: 1rem 0; }
     .map, body:not([data-show=""]) .map {
       grid-area: 1 / 1 / 4 / 2; position: sticky; top: 0; z-index: 0; height: 100vh;
       padding: 3vh 4vw 6rem calc(var(--edge) + 25rem);
@@ -143,7 +146,7 @@
       <svg class="pause" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
     </button>
     <input type="range" min="0" max="1000" value="1000" aria-label="Avancer dans la course">
-    <output>%%KM%%&nbsp;km</output>
+    <output aria-live="off">%%KM%%&nbsp;km</output>
   </div>
 </figure>
 
@@ -218,7 +221,9 @@ var SEARCH = %%SEARCH%%;
   }
 
   /* The player: one bar, for whichever of the two is on the map */
-  var showing = { show: showRun, seconds: 15 };
+  var theRun = { show: showRun, seconds: 15, name: "Avancer dans la course" };
+  var theSearch = { show: showSearch, seconds: 14, name: "Avancer dans la recherche" };
+  var showing = theRun;
   var last = null, p = 1;
 
   function set(value) {
@@ -252,6 +257,8 @@ var SEARCH = %%SEARCH%%;
   /* A section that opens changes what the map shows */
   document.querySelectorAll("details").forEach(function (section) {
     section.addEventListener("toggle", function () {
+      // Once the map has its new size, the text that just opened has to be in view
+      if (section.open) setTimeout(function () { section.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "nearest" }); }, 380);
       var open = $("details[open]");
       var show = open ? open.dataset.show || "" : "";
       if (show === body.dataset.show) return;
@@ -259,7 +266,8 @@ var SEARCH = %%SEARCH%%;
       body.dataset.show = show;
       if (show === "search" || before === "search") {
         stop();
-        showing = show === "search" ? { show: showSearch, seconds: 14 } : { show: showRun, seconds: 15 };
+        showing = show === "search" ? theSearch : theRun;
+        slider.setAttribute("aria-label", showing.name);
         set(1);
         if (show === "search" && !calm.matches) play();
       }
