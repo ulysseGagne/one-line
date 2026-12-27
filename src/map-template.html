@@ -10,6 +10,7 @@
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   #map { height: 100vh; width: 100vw; }
   .faded { filter: grayscale(1) contrast(0.7) brightness(1.25); }
+  .leaflet-interactive:focus { outline: none; }
 
   .panel {
     position: fixed; top: 12px; right: 12px; z-index: 9999;
@@ -208,7 +209,7 @@ var yellowIds  = {};  // too close to another corner
 var undoStack = [];
 var redoStack = [];
 var MAX_UNDO  = 200;
-var unsaved   = false;
+var savedFile = null;  // what edits/<slug>.json holds, as toFile() writes it
 
 // Leaflet
 var markerMap      = {};
@@ -607,21 +608,18 @@ function remember() {
   undoStack.push(snapshot());
   if (undoStack.length > MAX_UNDO) undoStack.shift();
   redoStack = [];
-  unsaved = true;
 }
 
 function doUndo() {
   if (!undoStack.length) return;
   redoStack.push(snapshot());
   restore(undoStack.pop());
-  unsaved = true;
 }
 
 function doRedo() {
   if (!redoStack.length) return;
   undoStack.push(snapshot());
   restore(redoStack.pop());
-  unsaved = true;
 }
 
 document.addEventListener("keydown", function(e) {
@@ -631,8 +629,12 @@ document.addEventListener("keydown", function(e) {
   if (key === "s") { e.preventDefault(); doSave(); }
 });
 
+function isUnsaved() {
+  return JSON.stringify(toFile()) !== savedFile;
+}
+
 window.addEventListener("beforeunload", function(e) {
-  if (unsaved) e.preventDefault();
+  if (isUnsaved()) e.preventDefault();
 });
 
 /* ══════════════════════════════════════════════
@@ -939,7 +941,7 @@ function flashButton(id, text) {
 function doSave() {
   var body = JSON.stringify(toFile());
   return post("/edits", body).then(function() {
-    unsaved = false;
+    savedFile = body;
     flashButton("save-btn", "✓ Saved");
   }).catch(function() {
     // prepare.py was stopped: don't lose the work
@@ -993,7 +995,7 @@ function applyEdits(matched) {
   });
   lostEdits = matched.lost;
   showLostEdits();
-  unsaved = matched.unsaved;
+  savedFile = matched.unsaved ? null : JSON.stringify(toFile());
 }
 
 // Edits that have no place anymore: OpenStreetMap changed there
@@ -1048,7 +1050,7 @@ function parseGpx(xmlString) {
 function addGpxOverlay(o) {
   var overlay = {
     name: o.name, coords: o.coords,
-    line:   L.polyline(o.coords, { color: "#000", weight: 3, opacity: 0.6, interactive: false, pane: "gpxPane" }).addTo(map),
+    line:   L.polyline(o.coords, { color: "#a0f", weight: 12, opacity: 0.45, interactive: false, pane: "gpxPane" }).addTo(map),
     hitbox: L.polyline(o.coords, { color: "#000", weight: 16, opacity: 0, pane: "gpxPane" }).addTo(map)
   };
   gpxOverlays.push(overlay);
