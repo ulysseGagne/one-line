@@ -1,8 +1,7 @@
 # page/build.py
 """
-Put the public page together: page/template.html, and the drawing of the
-neighborhood with the run laid on its streets. The kilometers are the watch's.
-Writes:
+Put the public page together: page/template.html, the drawing of the
+neighborhood, and the run as the watch recorded it. Writes:
 
     page/index.html                 one file, that asks nothing of any other site
     images/cap-rouge-wide.svg       the same map, for a link's preview or a CV
@@ -20,6 +19,7 @@ import re
 from math import cos, dist, radians
 
 from shapely.geometry import LineString, Point
+from shapely.ops import substring
 
 ADDRESS = "https://ulyssegagne.com/cap-rouge/"
 
@@ -31,7 +31,7 @@ def main():
         search = json.load(f)
     search.pop("about")
 
-    # The run as the watch recorded it, in the drawing's meters
+    # The run, in the drawing's meters
     lat0, lon0 = drawing["origin"]
     per_lat = 111195
     per_lon = per_lat * cos(radians(46.757))
@@ -43,27 +43,20 @@ def main():
         so_far.append(so_far[-1] + dist(a, b))
     total_km = so_far[-1] / 1000
 
-    # The same run, laid on the streets it took: a watch wanders by a few meters, and the
-    # street would show from under the line. True all the same: it never crosses itself,
-    # and the watch is never far from it.
-    line = points(drawing["run"])
-    run = LineString(line)
-    assert run.is_simple
-    assert max(run.distance(Point(p)) for p in track[::10]) < 30
+    # The watch's own line, wiggles and all: it shows that someone ran it. Lighter by 2.5 m
+    # at most, and still true: it never crosses itself.
+    line = [(round(x), round(y)) for x, y in LineString(track).simplify(2.5).coords]
+    assert LineString(line).is_simple
 
     def at(km):
-        # Where the page's own counter shows this distance
-        spot = run.interpolate(km / total_km, normalized=True)
-        return f"translate({spot.x:.0f} {spot.y:.0f})"
+        x, y = track[min(range(len(track)), key=lambda i: abs(so_far[i] - km * 1000))]
+        return f"translate({x:.0f} {y:.0f})"
 
     marks = "".join(
         f'<g transform="{at(km)}"><g><circle r="105"/><text>{km}</text></g></g>' for km in range(10, 61, 10)
     )
-    # The stop is a real place: where the watch was, brought onto the line
     stop = drawing["stop"]
-    there = track[min(range(len(track)), key=lambda i: abs(so_far[i] - stop["km"] * 1000))]
-    spot = run.interpolate(run.project(Point(there)))
-    marks += f'<g class="stop" transform="translate({spot.x:.0f} {spot.y:.0f})"><g><circle r="60"/><text x="-105">{stop["name"]}</text></g></g>'
+    marks += f'<g class="stop" transform="{at(stop["km"])}"><g><circle r="60"/><text x="-105">{stop["name"]}</text></g></g>'
 
     with open("page/template.html", encoding="utf-8") as f:
         page = f.read()
@@ -71,15 +64,16 @@ def main():
         "ADDRESS": ADDRESS,
         "FRAME": " ".join(map(str, drawing["frame"])),
         "WATER": drawing["river"],
-        "STREETS": drawing["streets"],
+        "ROUTE": drawing["route"],
         "THIRD": drawing["third_streets"],
         "DEAD": drawing["dead_ends"],
-        "RUN": drawing["run"],
+        "RUN": relative(line),
         "START_X": str(line[0][0]),
         "START_Y": str(line[0][1]),
         "MARKS": marks,
         "KM": f"{total_km:.1f}".replace(".", ","),
         "RUN_KM": f"{total_km:.2f}",
+        "PACE": json.dumps(pace(line, points(drawing["route"])), separators=(",", ":")),
         "SEARCH": json.dumps(search, separators=(",", ":")),
     }.items():
         page = page.replace(f"%%{name}%%", value)
@@ -92,8 +86,28 @@ def main():
             f.write(image(drawing, line, width, height))
 
 
+def pace(line, route, steps=125):
+    """
+    How far along the program's route the runner is, at each step of the run, out of
+    10,000. The watch and the map never count quite the same distance, and the page
+    takes the streets of the route away as the line gets to them.
+    """
+    line, route = LineString(line), LineString(route)
+    found = []
+    for i in range(steps + 1):
+        runner = line.interpolate(i / steps, normalized=True)
+        near = i / steps * route.length
+        first = max(0, near - 250)
+        ahead = substring(route, first, min(route.length, near + 250))
+        assert ahead.distance(runner) < 30  # a watch wanders by a few meters, not more
+        found.append(round((first + ahead.project(runner)) / route.length * 10000))
+    found[0], found[-1] = 0, 10000
+    assert found == sorted(found)
+    return found
+
+
 def image(drawing, line, width, height, margin=0.055):
-    """The map alone, the run in the middle."""
+    """The map alone, the run in the middle, and the streets it left out."""
     xs, ys = zip(*line)
     scale = height * (1 - 2 * margin) / (max(ys) - min(ys))
     left = (min(xs) + max(xs)) / 2 - width / scale / 2
@@ -104,15 +118,21 @@ def image(drawing, line, width, height, margin=0.055):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="{frame}">\n'
         f'<rect x="{left:.0f}" y="{top:.0f}" width="100%" height="100%" fill="#fff"/>\n'
         f'<path fill="#e9eff3" d="{drawing["river"]}"/>\n'
-        f'<path {stroke} stroke="#d2d2d2" stroke-width="13" d="{drawing["streets"]}"/>\n'
-        f'<path {stroke} stroke="#fc4c02" stroke-width="26" d="{drawing["run"]}"/>\n'
+        f'<path {stroke} stroke="#d2d2d2" stroke-width="13" d="{drawing["third_streets"]}{drawing["dead_ends"]}"/>\n'
+        f'<path {stroke} stroke="#fc4c02" stroke-width="26" d="{relative(line)}"/>\n'
         f'<circle cx="{line[-1][0]}" cy="{line[-1][1]}" r="52" fill="#222" stroke="#fff" stroke-width="14"/>\n'
         "</svg>\n"
     )
 
 
+def relative(points):
+    """An SVG path that only writes how far each point is from the last."""
+    rest = zip(points, points[1:])
+    return f"M{points[0][0]} {points[0][1]}l" + " ".join(f"{bx - ax} {by - ay}" for (ax, ay), (bx, by) in rest).replace(" -", "-")
+
+
 def points(path):
-    """The points of an SVG path that only writes how far each one is from the last."""
+    """The other way around: the points of such a path."""
     steps = [int(n) for n in re.findall(r"-?\d+", path)]
     x, y = steps[:2]
     found = [(x, y)]

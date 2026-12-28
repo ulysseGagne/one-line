@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Toutes les rues de Cap-Rouge, d’une seule ligne</title>
+<title>Cap-Rouge, d’une seule ligne</title>
 <meta name="description" content="Ulysse Gagné a écrit un programme pour parcourir Cap-Rouge, un quartier de Québec, sans jamais repasser au même endroit, puis a couru le trajet.">
 <meta property="og:title" content="Toutes les rues de Cap-Rouge, d’une seule ligne">
 <meta property="og:description" content="Ulysse Gagné a écrit un programme pour parcourir Cap-Rouge, un quartier de Québec, sans jamais repasser au même endroit, puis a couru le trajet.">
@@ -37,11 +37,10 @@
   svg { display: block; width: 100%; height: 100%; overflow: visible; }
   svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   svg .water { fill: var(--water); }
-  svg .streets { stroke: var(--street); stroke-width: 13; }
+  svg :is(.route, .third, .dead) { stroke: var(--street); stroke-width: 13; transition: stroke .3s, stroke-width .3s; }
+  svg .route { stroke-dasharray: 10000; } /* what's behind the runner goes, by the script */
   svg .line { stroke: var(--line); stroke-width: 24; stroke-dasharray: 0 99999; } /* drawn by the script */
   svg .runner { r: calc(52px * var(--marks)); fill: var(--runner); stroke: var(--paper); stroke-width: 14; }
-  svg .dead { stroke: var(--dead); stroke-width: 24; }
-  svg .third { stroke: var(--third); stroke-width: 24; }
   svg .search { stroke: var(--line); stroke-width: 24; }
   svg g { transition: opacity .3s; }
   .marks g g { transform: scale(var(--marks)); }
@@ -82,10 +81,13 @@
 
   /* What the map shows, by the section that's open */
   .only { opacity: 0; pointer-events: none; }
-  [data-show="left-out"] .on-left-out, [data-show="search"] .on-search, [data-show="run"] .on-run { opacity: 1; }
+  [data-show="search"] .on-search, [data-show="run"] .on-run { opacity: 1; }
+  [data-show="left-out"] svg .third { stroke: var(--third); stroke-width: 24; }
+  [data-show="left-out"] svg .dead { stroke: var(--dead); stroke-width: 24; }
   [data-show="left-out"] .runner { opacity: 0; }
   [data-show="left-out"] .player { visibility: hidden; }
   [data-show="search"] .progress { opacity: 0; }
+  [data-show="search"] svg .route { stroke-dasharray: none; }
 
   /* Phone: the title, the map and the sentence make the first screen. With a section open,
      the map shrinks and stays in view, the section right under it. */
@@ -126,17 +128,16 @@
     .player { bottom: .5rem; }
   }
 </style>
-<noscript><style>.line { stroke-dasharray: none; }</style></noscript>
+<noscript><style>svg .line { stroke-dasharray: none; } .route { display: none; }</style></noscript>
 </head>
 <body data-show="">
 
-<h1>Toutes les rues de Cap&#8209;Rouge, d’une seule ligne</h1>
+<h1>Cap&#8209;Rouge, d’une seule ligne</h1>
 
 <figure class="map">
   <svg class="drawing" viewBox="%%FRAME%%" role="img" aria-label="Les rues de Cap-Rouge, au bord du fleuve. Une seule ligne continue les parcourt sans jamais se croiser.">
     <path class="water" d="%%WATER%%"/>
-    <path class="streets" d="%%STREETS%%"/>
-    <g class="only on-left-out"><path class="third" d="%%THIRD%%"/><path class="dead" d="%%DEAD%%"/></g>
+    <path class="route" pathLength="10000" d="%%ROUTE%%"/><path class="third" d="%%THIRD%%"/><path class="dead" d="%%DEAD%%"/>
     <g class="progress"><path class="line" d="%%RUN%%"/><circle class="runner" r="52" cx="%%START_X%%" cy="%%START_Y%%"/></g>
     <g class="only on-search"><path class="search"/></g>
     <g class="only on-run marks">%%MARKS%%</g>
@@ -175,11 +176,12 @@
 
 <script>
 var RUN_KM = %%RUN_KM%%;
+var PACE = %%PACE%%;
 var SEARCH = %%SEARCH%%;
 
 (function () {
   var $ = function (selector) { return document.querySelector(selector); };
-  var body = document.body, line = $(".line"), runner = $(".runner"), search = $(".search");
+  var body = document.body, line = $(".line"), route = $(".route"), runner = $(".runner"), search = $(".search");
   var button = $(".player button"), slider = $(".player input"), output = $(".player output");
   var calm = matchMedia("(prefers-reduced-motion: reduce)");
   var beside = matchMedia("(min-width: 35rem) and (min-aspect-ratio: 1/1)"); // as in the styles
@@ -189,10 +191,13 @@ var SEARCH = %%SEARCH%%;
     return value.toFixed(1).replace(".", ",") + "\u00a0km";
   }
 
-  /* The run: the line up to where the runner is */
+  /* The run: the line up to where the runner is. It's the watch's own, and a watch wanders:
+     the streets it took go as it passes, or they'd show from under it. */
   function showRun(p) {
     var at = line.getPointAtLength(length * p);
+    var step = p * (PACE.length - 1), i = Math.min(Math.floor(step), PACE.length - 2);
     line.style.strokeDasharray = length * p + " " + length;
+    route.style.strokeDashoffset = -(PACE[i] + (PACE[i + 1] - PACE[i]) * (step - i));
     runner.setAttribute("cx", at.x);
     runner.setAttribute("cy", at.y);
     return km(RUN_KM * p);

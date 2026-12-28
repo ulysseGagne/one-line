@@ -38,7 +38,7 @@ On a 2019 laptop, Cap-Rouge gives a route of 58 km in about four minutes.
 - `edits/`: the edits made by hand, one file per neighborhood. Corners go by their OpenStreetMap number and their position, so the edits hold when the map changes.
 - `past-runs/`: the runs, as recorded by the watch.
 - `src/`: the program. `src/solver.py` is the search.
-- `page/`: what the public page is made of. `python page/build.py` puts it together in `page/index.html`. The line on it is the run laid on the streets it took; what the watch recorded is in `past-runs/`.
+- `page/`: what the public page is made of. `python page/build.py` puts it together in `page/index.html`. The line on it is the run as the watch recorded it (`past-runs/`), and the gray streets are the ones it hasn't taken.
 - `tests/`: `python -m unittest` runs them.
 
 The streets come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © its contributors, under the ODbL.
