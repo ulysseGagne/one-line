@@ -2,9 +2,9 @@
 
 Finds a very long run through a neighborhood that never passes twice at the same place.
 
-[![One line runs through nearly every part of Cap-Rouge, by the St. Lawrence, without ever crossing itself](images/cap-rouge-wide.png)](https://ulyssegagne.github.io/one-line/)
+[![One line runs through nearly every part of Cap-Rouge, by the St. Lawrence, without ever crossing itself](images/cap-rouge-wide.png)](https://ulyssegagne.com/cap-rouge/)
 
-**61 km in Cap-Rouge, Québec City, run on March 8, 2026:** https://ulyssegagne.github.io/one-line/
+**61 km in Cap-Rouge, Québec City, run on March 8, 2026:** https://ulyssegagne.com/cap-rouge/
 
 The route never uses a street corner twice, so it never takes the same stretch of street twice either. Finding the longest one possible is an [NP-hard problem](https://en.wikipedia.org/wiki/Longest_path_problem), so the program doesn't try every route: it starts from thousands of random ones and keeps replacing pieces of the best with longer detours.
 
@@ -38,7 +38,7 @@ On a 2019 laptop, Cap-Rouge gives a route of 58 km in about four minutes.
 - `edits/`: the edits made by hand, one file per neighborhood. Corners go by their OpenStreetMap number and their position, so the edits hold when the map changes.
 - `past-runs/`: the runs, as recorded by the watch.
 - `src/`: the program. `src/solver.py` is the search.
-- `page/`: what the public page is made of. `python page/build.py` puts it together in `index.html`.
+- `page/`: what the public page is made of. `python page/build.py` puts it together in `page/index.html`. The line on it is the run laid on the streets it took; what the watch recorded is in `past-runs/`.
 - `tests/`: `python -m unittest` runs them.
 
 The streets come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © its contributors, under the ODbL.

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>61 km sans repasser au même endroit</title>
-<meta name="description" content="Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.">
-<meta property="og:title" content="61 km sans repasser au même endroit">
-<meta property="og:description" content="Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.">
+<title>Toutes les rues de Cap-Rouge, d’une seule ligne</title>
+<meta name="description" content="Ulysse Gagné a écrit un programme pour parcourir Cap-Rouge, un quartier de Québec, sans jamais repasser au même endroit, puis a couru le trajet.">
+<meta property="og:title" content="Toutes les rues de Cap-Rouge, d’une seule ligne">
+<meta property="og:description" content="Ulysse Gagné a écrit un programme pour parcourir Cap-Rouge, un quartier de Québec, sans jamais repasser au même endroit, puis a couru le trajet.">
 <meta property="og:image" content="%%ADDRESS%%images/cap-rouge-wide.png">
 <meta property="og:image:width" content="2400">
 <meta property="og:image:height" content="1260">
@@ -18,15 +18,8 @@
 <style>
   :root {
     --paper: #fff; --ink: #222; --soft: #5c5c5c; --hairline: #e0e0e0; --link: #06c;
-    --water: #e9eff3; --street: #d2d2d2; --line: #111; --trace: #111; --runner: #fc4c02;
-    --dead: #0369a1; --third: #c2410c;
-  }
-  /* Looks to choose from: ?look=orange, ?look=nuit */
-  [data-look="orange"] { --line: #fc4c02; --trace: #fc4c02; --runner: #222; }
-  [data-look="nuit"] {
-    --paper: #15181c; --ink: #ececec; --soft: #a5a5a5; --hairline: #333; --link: #6cb6ff;
-    --water: #1f262d; --street: #3b4148; --line: #ffb000; --trace: #ffb000; --runner: #fff;
-    --dead: #5ab8ff; --third: #ff8a5c; color-scheme: dark;
+    --water: #e9eff3; --street: #d2d2d2; --line: #fc4c02; --runner: #222;
+    --dead: #0369a1; --third: #222;
   }
   * { box-sizing: border-box; }
   html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
@@ -45,8 +38,7 @@
   svg path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   svg .water { fill: var(--water); }
   svg .streets { stroke: var(--street); stroke-width: 13; }
-  svg .trace { stroke: var(--trace); stroke-width: 24; opacity: .16; }
-  svg .line { stroke: var(--line); stroke-width: 24; }
+  svg .line { stroke: var(--line); stroke-width: 24; stroke-dasharray: 0 99999; } /* drawn by the script */
   svg .runner { r: calc(52px * var(--marks)); fill: var(--runner); stroke: var(--paper); stroke-width: 14; }
   svg .dead { stroke: var(--dead); stroke-width: 24; }
   svg .third { stroke: var(--third); stroke-width: 24; }
@@ -91,9 +83,9 @@
   /* What the map shows, by the section that's open */
   .only { opacity: 0; pointer-events: none; }
   [data-show="left-out"] .on-left-out, [data-show="search"] .on-search, [data-show="run"] .on-run { opacity: 1; }
-  [data-show="left-out"] .progress { opacity: 0; }
+  [data-show="left-out"] .runner { opacity: 0; }
   [data-show="left-out"] .player { visibility: hidden; }
-  [data-show="search"] :is(.progress, .trace) { opacity: 0; }
+  [data-show="search"] .progress { opacity: 0; }
 
   /* Phone: the title, the map and the sentence make the first screen. With a section open,
      the map shrinks and stays in view, the section right under it. */
@@ -134,19 +126,18 @@
     .player { bottom: .5rem; }
   }
 </style>
-<script>document.documentElement.dataset.look = new URLSearchParams(location.search).get("look") || "";</script>
+<noscript><style>.line { stroke-dasharray: none; }</style></noscript>
 </head>
 <body data-show="">
 
-<h1>61&nbsp;km sans repasser au même endroit</h1>
+<h1>Toutes les rues de Cap&#8209;Rouge, d’une seule ligne</h1>
 
 <figure class="map">
   <svg class="drawing" viewBox="%%FRAME%%" role="img" aria-label="Les rues de Cap-Rouge, au bord du fleuve. Une seule ligne continue les parcourt sans jamais se croiser.">
     <path class="water" d="%%WATER%%"/>
     <path class="streets" d="%%STREETS%%"/>
-    <path class="trace" d="%%RUN%%"/>
     <g class="only on-left-out"><path class="third" d="%%THIRD%%"/><path class="dead" d="%%DEAD%%"/></g>
-    <g class="progress"><path class="line" d="%%RUN%%"/><circle class="runner" r="52" cx="%%END_X%%" cy="%%END_Y%%"/></g>
+    <g class="progress"><path class="line" d="%%RUN%%"/><circle class="runner" r="52" cx="%%START_X%%" cy="%%START_Y%%"/></g>
     <g class="only on-search"><path class="search"/></g>
     <g class="only on-run marks">%%MARKS%%</g>
   </svg>
@@ -160,16 +151,16 @@
   </div>
 </figure>
 
-<p class="intro">Ulysse Gagné a écrit un programme pour trouver ce trajet dans Cap-Rouge, un quartier de Québec, puis l’a couru.</p>
+<p class="intro">Ulysse Gagné a écrit un programme pour parcourir Cap&#8209;Rouge, un quartier de Québec, sans jamais repasser au même endroit, puis a couru le trajet.</p>
 <main class="rest">
   <details name="rest" data-show="search">
     <summary>Comment le programme l’a trouvé</summary>
-    <p>Il prend les rues d’OpenStreetMap, avec des raccourcis ajoutés à la main&nbsp;: un passage piétonnier, un parc, un escalier. Il part d’un trajet au hasard, puis en remplace un bout par un détour plus long, encore et encore&nbsp;: sur la carte, de 12 à 59&nbsp;km en 67&nbsp;détours.</p>
-    <p>Il a fait 364&nbsp;recherches comme celle-là, en 14&nbsp;heures. Trouver le plus long trajet possible est un problème NP-difficile&nbsp;: il y en a trop pour tous les essayer. Celui qui a été couru fait 59&nbsp;km sans les raccourcis; le plus long possible en ferait moins de 64.</p>
+    <p>Il prend les rues d’OpenStreetMap, avec des raccourcis ajoutés à la main&nbsp;: un passage piétonnier, un parc, un escalier. Il part d’un trajet au hasard, puis en remplace un bout par un détour plus long, encore et encore&nbsp;: sur la carte, de 11 à 58&nbsp;km en 67&nbsp;détours.</p>
+    <p>Il a fait 364&nbsp;recherches comme celle-là, en 14&nbsp;heures. Trouver le plus long trajet possible est un problème NP-difficile&nbsp;: il y en a trop pour tous les essayer. Celui qui a été couru fait 58&nbsp;km sans les raccourcis; le plus long possible en ferait 63.</p>
   </details>
   <details name="rest" data-show="left-out">
     <summary>Les rues laissées de côté</summary>
-    <p>Cap-Rouge a 94&nbsp;km de rues, et la ligne en laisse 39. À un coin de trois rues, on arrive par une et on repart par une autre&nbsp;: <span class="key third">la troisième reste</span>. Et d’un <span class="key dead">cul-de-sac</span>, on ne ressort qu’en repassant au même endroit.</p>
+    <p>Cap&#8209;Rouge a 89&nbsp;km de rues, et la ligne en laisse 33. À un coin de trois rues, on arrive par une et on repart par une autre&nbsp;: <span class="key third">la troisième reste</span>. Et d’un <span class="key dead">cul-de-sac</span>, on ne ressort qu’en repassant au même endroit.</p>
   </details>
   <details name="rest" data-show="run">
     <summary>La course</summary>
@@ -275,7 +266,8 @@ var SEARCH = %%SEARCH%%;
       if (show === body.dataset.show) return;
       var before = body.dataset.show;
       body.dataset.show = show;
-      if (show === "search" || before === "search") {
+      // The streets left out only make sense once the whole line is there
+      if (show === "search" || before === "search" || show === "left-out") {
         stop();
         showing = show === "search" ? theSearch : theRun;
         slider.setAttribute("aria-label", showing.name);
@@ -285,8 +277,9 @@ var SEARCH = %%SEARCH%%;
     });
   });
 
-  set(1);
-  if (!calm.matches) setTimeout(function () { if (last === null && p === 1 && !body.dataset.show) play(); }, 900);
+  // The streets alone, then the line, drawn from its first meter
+  set(calm.matches ? 1 : 0);
+  if (!calm.matches) setTimeout(function () { if (last === null && p === 0 && !body.dataset.show) play(); }, 700);
 })();
 </script>
 </body>
