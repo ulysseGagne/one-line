@@ -82,6 +82,8 @@
     h1 { grid-area: 1 / 1; z-index: 1; width: calc(var(--edge) + var(--text)); padding: clamp(1rem, 9vh, 6rem) 0 1.25rem var(--edge); font-size: clamp(1.5rem, 1rem + 1.7vw, 2.6rem); }
     .panel { grid-area: 2 / 1; z-index: 1; width: calc(var(--edge) + var(--text)); min-height: 0; padding: 0 0 1rem var(--edge); }
     .say { font-size: 1.25rem; }
+    .card { animation: appear .6s 1.3s both; } /* once the streets have passed behind it */
+    .card p:first-child { font-size: 1.0625rem; }
     .map { grid-area: 1 / 1 / 3 / 2; position: sticky; top: 0; height: 100vh; height: 100svh; padding: 7vh 5vw 7vh calc(var(--edge) + var(--text) + 4rem); }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -229,7 +231,7 @@
   const say = (text) => { $(".say").textContent = text; };
 
   // The line made of these ways, up to that many meters, with the runner at its end
-  function show(list, length) {
+  function draw(list, length) {
     const points = [place[LEVEL.start]];
     let left = length;
     for (const { line } of list) {
@@ -239,6 +241,10 @@
     }
     $(".line").setAttribute("d", path(points));
     runner.setAttribute("transform", `translate(${points[points.length - 1]})`);
+  }
+
+  function show(list, length) {
+    draw(list, length);
     $(".score b").textContent = meters(length);
     $(".gauge .now").style.width = (length / LONGEST) * 100 + "%";
   }
@@ -365,29 +371,38 @@
     const before = lengthOf(route), reach = Math.min(way.line.length * .4, 34 * view.k);
     say("Cette intersection est déjà passée.");
     again(corners[way.to], "bumped");
-    return animate(380, (t) => show([...route, way], before + reach * Math.sin(Math.PI * t)));
+    return animate(380, (t) => draw([...route, way], before + reach * Math.sin(Math.PI * t)));
   }
 
 
   /* Fingers, mouse and keys */
 
-  // What's at that point: a way to take, a part of the line to go back to, a closed street
+  // What a tap there does: take a way (go), go back along the line until that many ways are
+  // left (back), or step into a closed street (bump). The closest street decides; those that
+  // can be taken reach a little farther than the others.
   function target(point) {
-    const near = (list) => list
-      .map((way, i) => ({ way, i, ...closest(way.line, point) }))
-      .reduce((best, one) => (one.away < best.away ? one : best), { away: Infinity });
-    const px = view.m, next = nextOf(route);
-    const open = near(next), run = near(route);
-    if (apart(point, place[endOf(route)]) < 18 * px) return next.length === 1 ? { go: next[0] } : null;
-    if (open.away < 44 * px && open.away < run.away + 6 * px) return { go: open.way };
-    if (run.away < 36 * px) return { back: Math.min(run.i + (run.meters > run.way.line.length / 2 ? 1 : 0), route.length - 1) };
-    const closed = near(ways[endOf(route)].filter((way) => passed(route, way.to) && !route.some(({ street }) => street === way.street)));
-    if (closed.away < 30 * px) return { bump: closed.way };
-    return null;
+    const here = endOf(route), next = nextOf(route), ran = new Set(route.map(({ street }) => street));
+    if (apart(point, place[here]) < 18 * view.m) return next.length === 1 ? { go: next[0] } : {};
+    let limit = 36 * view.m, found = {};
+    function consider(way, farther, does) {
+      const { away, meters } = closest(way.line, point);
+      if (away - farther * view.m >= limit) return;
+      limit = away - farther * view.m;
+      found = does(meters);
+    }
+    for (const way of next) consider(way, 8, () => ({ go: way }));
+    route.forEach((way, i) => consider(way, 0, (meters) => ({ back: Math.min(meters > way.line.length / 2 ? i + 1 : i, route.length - 1) })));
+    for (const way of ways[here]) if (passed(route, way.to) && !ran.has(way.street)) consider(way, 0, () => ({ bump: way }));
+    for (const way of Object.values(ways).flat()) if (way.from !== here && way.to !== here && !ran.has(way.street)) consider(way, -8, () => ({}));
+    return found;
   }
 
+  let tapped = { point: [0, 0], time: 0 };
   function tap(point) {
-    const { go: way, back: count, bump: closed } = target(point) || {};
+    const twice = apart(point, tapped.point) < 24 * view.m && performance.now() - tapped.time < 400;
+    tapped = { point, time: performance.now() };
+    if (twice) return; // or a double tap would go, and come back
+    const { go: way, back: count, bump: closed } = target(point);
     if (way) go(way);
     else if (count !== undefined) back(count);
     else if (closed) bump(closed);
@@ -455,7 +470,7 @@
     if (!event.isPrimary) return;
     const point = where(event);
     if (!press) {
-      if (event.pointerType === "mouse") aim(busy ? null : target(point));
+      if (event.pointerType === "mouse") aim(busy ? {} : target(point));
       return;
     }
     if (!press.drawing && apart(press.from, point) < 12 * view.m) return;
@@ -473,11 +488,11 @@
     press = null;
   });
   map.addEventListener("pointercancel", () => { release(); press = null; });
-  map.addEventListener("pointerleave", () => aim(null));
+  map.addEventListener("pointerleave", () => aim({}));
 
-  function aim(at) {
-    map.classList.toggle("aim", !!at);
-    for (const way of nextOf(route)) way.band?.classList.toggle("aimed", at?.go === way);
+  function aim({ go: way, back: count }) {
+    map.classList.toggle("aim", !!way || count !== undefined);
+    for (const one of nextOf(route)) one.band?.classList.toggle("aimed", one === way);
   }
 
   addEventListener("keydown", (event) => {
@@ -503,7 +518,9 @@
   /* The view: what's at the top left of the map, how many meters a pixel is (m), and how
      big what's drawn on the streets is (k) */
 
-  let view, whole = false; // whole: the neighborhood shows, and no longer the level alone
+  let view;
+  let whole = false;    // the neighborhood shows, and no longer the level alone
+  let zooming = false;
 
   function fit([x, y, width, height]) {
     const style = getComputedStyle(map), side = (name) => parseFloat(style["padding" + name]);
@@ -535,12 +552,14 @@
   // Go to the other view, around the point that doesn't move
   async function zoom(duration) {
     whole = !whole;
+    zooming = true;
     const a = view, b = whole ? townView() : levelView();
     const mix = (key, t) => a[key] * (b[key] / a[key]) ** t, still = (axis) => (b[axis] - a[axis]) / (a.m - b.m);
     await animate(duration, (time) => {
       const t = ease(time), m = mix("m", t);
       look({ m, k: mix("k", t), x: a.x + still("x") * (a.m - m), y: a.y + still("y") * (a.m - m) }, whole ? t : 1 - t);
     });
+    zooming = false;
     settleView();
   }
 
@@ -551,12 +570,12 @@
 
   async function win() {
     busy = true;
-    aim(null);
+    aim({});
     title.textContent = `${shown ? "Voilà" : "C’est"} le plus long des ${routes.length} trajets possibles.`;
     document.body.dataset.state = "done";
     $(".panel > .buttons").hidden = true;
     await pause(1500);
-    $(".tally").hidden = true;
+    $(".say").hidden = $(".tally").hidden = true;
     $(".card").hidden = false;
     look(view, 0); // the card takes some of the map's room
     zoom(2400);
@@ -573,6 +592,7 @@
     if (same < route.length) await back(same);
     busy = shown = true;
     leave();
+    say("Le plus long passe par ici.");
     await pause(500);
     const from = lengthOf(route);
     route = longest;
@@ -582,7 +602,7 @@
 
   $(".replay").onclick = async () => {
     $(".card").hidden = $(".gauge").hidden = $(".of").hidden = true;
-    $(".tally").hidden = false;
+    $(".say").hidden = $(".tally").hidden = false;
     title.textContent = question;
     route = [];
     record = 0;
@@ -596,7 +616,8 @@
   $(".crossings").textContent = crossings;
   settleView();
   arrive();
-  addEventListener("resize", () => { settle(); settleView(); });
+  // The map's size changes with the window's, and with the text under it
+  new ResizeObserver(() => { if (!zooming) settleView(); }).observe(map);
 })();
 </script>
 </body>
