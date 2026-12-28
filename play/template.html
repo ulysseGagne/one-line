@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Tracez le plus long trajet possible</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 27V5h8v14h6V5h8v22' fill='none' stroke='%23fc4c02' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #fff; --ink: #222; --soft: #5c5c5c; --hairline: #e0e0e0; --link: #06c;
+    --water: #e9eff3; --street: #d2d2d2; --closed: #efefef; --line: #fc4c02; --open: #ffd3c2;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { font: 1rem/1.5 ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--link); text-underline-offset: .15em; }
+  a:hover { text-decoration-thickness: 2px; }
+  h1 { line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
+
+  /* The map. --k is the size of a pixel, in meters: what's drawn on the streets keeps its
+     size on the screen, whatever the zoom. */
+  .map {
+    position: relative; overflow: hidden; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .map.aim { cursor: pointer; }
+  path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .water { fill: var(--water); }
+  .town { stroke: var(--street); stroke-width: 13; opacity: 0; }
+  .street { stroke: var(--street); stroke-width: calc(17px * var(--k)); transition: stroke .35s; }
+  .street.closed { stroke: var(--closed); }
+  .way { stroke: var(--open); stroke-width: calc(17px * var(--k)); }
+  .way.aimed { stroke: #ffb093; }
+  .flash .way { animation: flash .6s; }
+  @keyframes flash { 30%, 70% { stroke: #ff9d79; } 50% { stroke: var(--open); } }
+  .flow { stroke: var(--line); stroke-width: calc(5px * var(--k)); stroke-dasharray: 0 calc(16px * var(--k)); animation: flow .9s linear infinite; }
+  @keyframes flow { from { stroke-dashoffset: calc(16px * var(--k)); } to { stroke-dashoffset: 0; } }
+  .line { stroke: var(--line); stroke-width: calc(9px * var(--k)); }
+  .mark { transform: scale(var(--k)); }
+  .corner circle { r: 4px; fill: var(--paper); stroke: #a8a8a8; stroke-width: 2; transition: fill .2s, stroke .2s; }
+  .corner.passed circle { fill: var(--line); stroke: var(--paper); r: 7.5px; stroke-width: 2.5; }
+  .corner.bumped circle { animation: bump .45s; }
+  @keyframes bump { 40% { transform: scale(2.1); } }
+  .departure { font-size: 15px; font-weight: 600; text-anchor: end; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 5; }
+  .runner circle { r: 10px; fill: var(--ink); stroke: var(--paper); stroke-width: 3; }
+  .runner .ring { fill: var(--ink); stroke: none; opacity: 0; }
+  [data-state="ready"] .runner .ring { animation: ring 1.6s ease-out infinite; }
+  @keyframes ring { from { transform: scale(1); opacity: .35; } to { transform: scale(3); opacity: 0; } }
+
+  /* Beside the map: what to do now, and how long the route is */
+  .say { min-height: 1.5em; text-wrap: pretty; }
+  .score { margin-top: .5rem; font-size: 1.125rem; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .score b { font-size: 1.75rem; line-height: 1.2; color: var(--ink); letter-spacing: -.01em; }
+  .gauge { position: relative; height: .625rem; margin-top: .25rem; border-radius: 1rem; background: var(--hairline); }
+  .gauge i { position: absolute; inset: 0 auto 0 0; min-width: .625rem; border-radius: inherit; background: var(--line); }
+  .gauge .best { min-width: 0; width: 2px; margin-left: -1px; border-radius: 0; background: var(--ink); }
+  .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; margin-top: .75rem; }
+  .buttons > * { min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: .15em; }
+  .buttons .first { display: inline-flex; align-items: center; padding: 0 1.15rem; border-radius: 2rem; background: var(--ink); color: var(--paper); font-weight: 600; text-decoration: none; }
+  :is(a, button):focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+  a:focus-visible { border-radius: 4px; }
+  .streets { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .card { animation: appear .5s; }
+  @keyframes appear { from { opacity: 0; } }
+  [data-state="done"] .say { visibility: hidden; }
+  .credit { margin-top: .75rem; font-size: .75rem; color: var(--soft); }
+  .credit a { color: inherit; }
+
+  /* Phone: the sentence, the map, and what's under it, on one screen */
+  h1 { min-height: calc(3 * 1.12em + 1rem); padding: 1rem 1.25rem 0; font-size: 1.5rem; }
+  body { display: grid; grid-template: auto minmax(17rem, 1fr) auto / minmax(0, 1fr); min-height: 100vh; min-height: 100svh; }
+  .map { padding: 1.25rem; }
+  .panel { min-height: 10.25rem; padding: 0 1.25rem 1rem; }
+
+  /* Wider than tall, a computer or a phone on its side: the map fills the window, the text at its left */
+  @media (min-width: 35rem) and (min-aspect-ratio: 1/1) {
+    :root { --edge: clamp(1.25rem, 5vw, 5rem); --text: min(24rem, 42vw); }
+    body { grid-template: auto 1fr / minmax(0, 1fr); }
+    h1 { grid-area: 1 / 1; z-index: 1; width: calc(var(--edge) + var(--text)); padding: clamp(1rem, 9vh, 6rem) 0 1.25rem var(--edge); font-size: clamp(1.5rem, 1rem + 1.7vw, 2.6rem); }
+    .panel { grid-area: 2 / 1; z-index: 1; width: calc(var(--edge) + var(--text)); min-height: 0; padding: 0 0 1rem var(--edge); }
+    .say { font-size: 1.25rem; }
+    .map { grid-area: 1 / 1 / 3 / 2; position: sticky; top: 0; height: 100vh; height: 100svh; padding: 7vh 5vw 7vh calc(var(--edge) + var(--text) + 4rem); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .flow, .flash .way, .card, [data-state="ready"] .runner .ring, .corner.bumped circle { animation: none; }
+  }
+</style>
+</head>
+<body data-state="ready">
+
+<h1 aria-live="polite">Tracez le plus long trajet possible, sans repasser au même endroit</h1>
+
+<div class="map">
+  <svg role="img" aria-label="Un petit plan de rues, avec un point de départ">
+    <path class="water" d="%%WATER%%"/>
+    <path class="town" d="%%TOWN%%"/>
+    <g class="level"></g>
+    <g class="ways"></g>
+    <path class="line"/>
+    <g class="corners"></g>
+    <g class="runner"><g class="mark"><circle class="ring"/><circle/></g></g>
+  </svg>
+</div>
+
+<div class="panel">
+  <p class="say" role="status">Touchez la rue orange pour partir.</p>
+  <div class="tally">
+    <p class="score"><b>0 m</b> <span class="of" hidden></span></p>
+    <div class="gauge" hidden><i class="now"></i><i class="best"></i></div>
+  </div>
+  <div class="buttons" hidden>
+    <button type="button" class="again first">Recommencer</button>
+    <button type="button" class="show">Voir le plus long</button>
+  </div>
+  <div class="streets"></div>
+  <div class="card" hidden>
+    <p>Ces <span class="crossings"></span> intersections sont à Cap&#8209;Rouge, un quartier de Québec qui en a 355. Ulysse Gagné a écrit un programme qui y cherche le plus long trajet possible, puis a couru le trajet trouvé.</p>
+    <p class="buttons"><a class="first" href="/cap-rouge/">Cap&#8209;Rouge, d’une seule ligne</a> <button type="button" class="replay">Rejouer</button></p>
+    <p class="credit">Rues et fleuve&nbsp;: © <a href="https://www.openstreetmap.org/copyright">les contributeurs d’OpenStreetMap</a></p>
+  </div>
+  <noscript>Ce jeu demande JavaScript.</noscript>
+</div>
+
+<script>
+"use strict";
+(() => {
+  const LEVEL = %%LEVEL%%, TOWN = %%FRAME%%;
+
+  const $ = (selector) => document.querySelector(selector);
+  const map = $(".map"), drawing = $(".map svg"), runner = $(".runner"), streets = $(".streets");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const mouse = matchMedia("(hover: hover) and (pointer: fine)");
+
+
+  /* Lines, in meters */
+
+  // A line: its points, and how far along it each one comes
+  function measured(points) {
+    const at = [0];
+    for (let i = 1; i < points.length; i++) at.push(at[i - 1] + apart(points[i - 1], points[i]));
+    return { points, at, length: at[at.length - 1] };
+  }
+
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const between = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+  // The beginning of a line, up to that many meters
+  function beginning(line, meters) {
+    const points = [line.points[0]];
+    for (let i = 1; i < line.points.length; i++) {
+      if (line.at[i] > meters) {
+        points.push(between(line.points[i - 1], line.points[i], (meters - line.at[i - 1]) / (line.at[i] - line.at[i - 1])));
+        break;
+      }
+      points.push(line.points[i]);
+    }
+    return points;
+  }
+
+  // Where a line comes closest to a point, from one distance along it to another
+  function closest(line, point, from = 0, to = line.length) {
+    let best = { away: Infinity, meters: 0 };
+    for (let i = 1; i < line.points.length; i++) {
+      const a = line.points[i - 1], b = line.points[i], length = line.at[i] - line.at[i - 1];
+      const low = Math.max(0, (from - line.at[i - 1]) / length), high = Math.min(1, (to - line.at[i - 1]) / length);
+      if (low > high) continue;
+      const t = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / length ** 2;
+      const kept = Math.min(Math.max(t, low), high), away = apart(between(a, b, kept), point);
+      if (away < best.away) best = { away, meters: line.at[i - 1] + kept * length };
+    }
+    return best;
+  }
+
+
+  /* The streets. A « way » is a street, taken from one of its two ends. */
+
+  const place = {}, ways = {};
+  LEVEL.streets.forEach(({ from, to, name, points }, street) => {
+    place[from] = points[0];
+    place[to] = points[points.length - 1];
+    (ways[from] ||= []).push({ street, name, from, to, line: measured(points) });
+    (ways[to] ||= []).push({ street, name, from: to, to: from, line: measured([...points].reverse()) });
+  });
+
+  const lengthOf = (route) => route.reduce((sum, way) => sum + way.line.length, 0);
+  const endOf = (route) => (route.length ? route[route.length - 1].to : LEVEL.start);
+  const passed = (route, corner) => corner === LEVEL.start || route.some((way) => way.to === corner);
+  const nextOf = (route) => ways[endOf(route)].filter((way) => !passed(route, way.to));
+
+  // Every route there is: the page tries them all
+  function everyRoute(route = []) {
+    const next = nextOf(route);
+    return next.length ? next.flatMap((way) => everyRoute([...route, way])) : [route];
+  }
+  const routes = everyRoute();
+  const longest = routes.reduce((best, route) => (lengthOf(route) > lengthOf(best) ? route : best));
+  const LONGEST = Math.round(lengthOf(longest));
+  const crossings = Object.values(ways).filter((list) => list.length > 2).length;
+
+
+  /* What's on the screen */
+
+  let route = [];     // the ways run so far
+  let pulled = null;  // the one a finger is drawing: { way, meters, ahead }
+  let record = 0;     // the longest route so far, once one has ended
+  let busy = false;   // the page is showing something: no playing
+  let shown = false;  // the page drew the longest route itself
+
+  const meters = (number) => Math.round(number).toLocaleString("fr-CA") + " m";
+  const path = (points) => "M" + points.map((point) => point.map((v) => v.toFixed(1)).join(" ")).join("L");
+
+  function add(parent, name, attributes = {}) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const key in attributes) element.setAttribute(key, attributes[key]);
+    return $(parent).appendChild(element);
+  }
+
+  const bands = LEVEL.streets.map(({ points }) => add(".level", "path", { class: "street", d: path(points) }));
+  const corners = {};
+  for (const name in place) {
+    if (ways[name].length < 2 && name !== LEVEL.start) continue; // the end of a cul-de-sac: no corner there
+    corners[name] = add(".corners", "g", { class: "corner", transform: `translate(${place[name]})` });
+    corners[name].innerHTML = '<g class="mark"><circle/>' + (name === LEVEL.start ? '<text class="departure" x="-20">Départ</text>' : "") + "</g>";
+  }
+
+  const say = (text) => { $(".say").textContent = text; };
+
+  // The line made of these ways, up to that many meters, with the runner at its end
+  function show(list, length) {
+    const points = [place[LEVEL.start]];
+    let left = length;
+    for (const { line } of list) {
+      points.push(...beginning(line, Math.max(0, left)).slice(1));
+      left -= line.length;
+      if (left <= 0) break;
+    }
+    $(".line").setAttribute("d", path(points));
+    runner.setAttribute("transform", `translate(${points[points.length - 1]})`);
+    $(".score b").textContent = meters(length);
+    $(".gauge .now").style.width = (length / LONGEST) * 100 + "%";
+  }
+
+  // At a corner: the streets that can be taken, those that no longer can, and what to say
+  function arrive() {
+    const here = endOf(route), next = nextOf(route);
+    show(route, lengthOf(route));
+    document.body.dataset.state = route.length ? "running" : "ready";
+    LEVEL.streets.forEach(({ from, to }, i) => {
+      const free = (corner) => corner === here || !passed(route, corner);
+      bands[i].classList.toggle("closed", !(free(from) && free(to)));
+    });
+    for (const name in corners) corners[name].classList.toggle("passed", passed(route, name) && route.length > 0);
+
+    $(".ways").replaceChildren();
+    const focused = streets.contains(document.activeElement);
+    streets.replaceChildren();
+    for (const way of next) {
+      const band = add(".ways", "path", { class: "way", d: path(way.line.points) });
+      add(".ways", "path", { class: "flow", d: path(way.line.points) });
+      const button = document.createElement("button"); // the same street, for a keyboard or a screen reader
+      button.type = "button";
+      button.textContent = `${way.name}, ${meters(way.line.length)}`;
+      button.onclick = () => go(way);
+      button.onfocus = () => band.classList.add("aimed");
+      button.onblur = () => band.classList.remove("aimed");
+      streets.append(button);
+      way.band = band;
+    }
+
+    if (next.length) say(ADVICE[route.length] || BACK);
+    else finish();
+    if (focused) (streets.querySelector("button") || $(".again")).focus();
+  }
+
+  // One rule at a time, when it matters: how to start, to go on, what closes; then how to go back
+  const touch = mouse.matches ? "cliquez sur" : "touchez", BACK = `Pour reculer, ${touch} la ligne.`;
+  const ADVICE = [
+    `${touch[0].toUpperCase()}${touch.slice(1)} la rue orange pour partir.`,
+    "Choisissez la rue suivante.",
+    "Une intersection ne se passe qu’une fois.",
+  ];
+
+  // No street left to take
+  function finish() {
+    const length = Math.round(lengthOf(route));
+    record = Math.max(record, length);
+    $(".of").textContent = `sur ${LONGEST.toLocaleString("fr-CA")} possibles`;
+    $(".gauge .best").style.left = (record / LONGEST) * 100 + "%";
+    $(".of").hidden = $(".gauge").hidden = $(".buttons").hidden = false;
+    if (length === LONGEST) win();
+    else say(`Fin du trajet. ${BACK}`);
+  }
+
+
+  /* Moves */
+
+  let motion = null; // the one under way: calling end() jumps to its end
+
+  function animate(duration, step) {
+    settle();
+    return new Promise((resolve) => {
+      const began = performance.now();
+      let frame;
+      const end = () => { cancelAnimationFrame(frame); motion = null; step(1); resolve(); };
+      const tick = (now) => {
+        const t = Math.max(0, (now - began) / duration);
+        if (t >= 1) return end();
+        step(t);
+        frame = requestAnimationFrame(tick);
+      };
+      motion = { end };
+      if (still.matches) end();
+      else frame = requestAnimationFrame(tick);
+    });
+  }
+
+  function settle() {
+    if (motion) motion.end();
+  }
+
+  const pause = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
+  const ease = (t) => (t < .5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2);
+
+  function slide(list, from, to, duration = 140 + 1.3 * Math.abs(to - from)) {
+    return animate(duration, (t) => show(list, from + (to - from) * ease(t)));
+  }
+
+  // Take a way, all of it, or the rest of it when a finger drew its beginning
+  function go(way, drawn = 0) {
+    settle();
+    const before = lengthOf(route);
+    route = [...route, way];
+    leave();
+    const done = slide(route, before + drawn, before + way.line.length);
+    return done.then(arrive);
+  }
+
+  // Go back until only the first ways are left
+  function back(count, from = lengthOf(route)) {
+    settle();
+    const list = route;
+    route = route.slice(0, count);
+    leave();
+    return slide(list, from, lengthOf(route), 200 + .35 * (from - lengthOf(route))).then(arrive);
+  }
+
+  // The choices of the corner the runner leaves go right away
+  function leave() {
+    document.body.dataset.state = "running";
+    $(".ways").replaceChildren();
+  }
+
+  // Play a CSS animation, from its start each time
+  function again(element, name) {
+    element.classList.remove(name);
+    element.getBoundingClientRect();
+    element.classList.add(name);
+  }
+
+  // A street that leads to a corner already passed: a step into it, and back
+  function bump(way) {
+    const before = lengthOf(route), reach = Math.min(way.line.length * .4, 34 * view.k);
+    say("Cette intersection est déjà passée.");
+    again(corners[way.to], "bumped");
+    return animate(380, (t) => show([...route, way], before + reach * Math.sin(Math.PI * t)));
+  }
+
+
+  /* Fingers, mouse and keys */
+
+  // What's at that point: a way to take, a part of the line to go back to, a closed street
+  function target(point) {
+    const near = (list) => list
+      .map((way, i) => ({ way, i, ...closest(way.line, point) }))
+      .reduce((best, one) => (one.away < best.away ? one : best), { away: Infinity });
+    const px = view.m, next = nextOf(route);
+    const open = near(next), run = near(route);
+    if (apart(point, place[endOf(route)]) < 18 * px) return next.length === 1 ? { go: next[0] } : null;
+    if (open.away < 44 * px && open.away < run.away + 6 * px) return { go: open.way };
+    if (run.away < 36 * px) return { back: Math.min(run.i + (run.meters > run.way.line.length / 2 ? 1 : 0), route.length - 1) };
+    const closed = near(ways[endOf(route)].filter((way) => passed(route, way.to) && !route.some(({ street }) => street === way.street)));
+    if (closed.away < 30 * px) return { bump: closed.way };
+    return null;
+  }
+
+  function tap(point) {
+    const { go: way, back: count, bump: closed } = target(point) || {};
+    if (way) go(way);
+    else if (count !== undefined) back(count);
+    else if (closed) bump(closed);
+    else if (nextOf(route).length) {
+      say("Le trajet continue par une rue orange.");
+      again($(".ways"), "flash");
+    }
+  }
+
+  // A finger that draws: the line follows it along the streets
+  function follow(point) {
+    const near = 14 * view.m, reach = 60 * view.m;
+    if (!pulled) {
+      if (apart(point, place[endOf(route)]) < near) return;
+      const last = route[route.length - 1];
+      const choices = nextOf(route).map((way) => ({ way, ...closest(way.line, point, 0, 2 * reach) }));
+      if (last) choices.push({ way: last, last, ...closest(last.line, point, last.line.length - 2 * reach) });
+      const best = choices.reduce((a, b) => (b.away < a.away ? b : a), { away: Infinity });
+      const left = best.last ? last.line.length - best.meters : best.meters;
+      if (best.away > reach || left < near * (best.last ? 1.6 : 1)) return;
+      if (best.last) route = route.slice(0, -1);
+      leave();
+      pulled = { way: best.way, meters: best.last ? last.line.length : 0 };
+    }
+    const { way } = pulled, at = closest(way.line, point, pulled.meters - 2 * reach, pulled.meters + 2 * reach);
+    if (at.away > reach) return;
+    if (at.meters !== pulled.meters) pulled.ahead = at.meters > pulled.meters;
+    pulled.meters = at.meters;
+    if (at.meters > way.line.length - near) {
+      route = [...route, way];
+      pulled = null;
+      arrive();
+    } else if (at.meters < near) {
+      pulled = null;
+      arrive();
+    } else show([...route, way], lengthOf(route) + at.meters);
+  }
+
+  // The finger is lifted: what it had begun gets done
+  function release() {
+    if (!pulled) return;
+    const { way, meters: drawn, ahead } = pulled;
+    pulled = null;
+    if (ahead) go(way, drawn);
+    else {
+      route = [...route, way];
+      back(route.length - 1, lengthOf(route) - way.line.length + drawn);
+    }
+  }
+
+  let press = null;
+  const where = (event) => {
+    const box = map.getBoundingClientRect();
+    return [view.x + (event.clientX - box.left) * view.m, view.y + (event.clientY - box.top) * view.m];
+  };
+
+  map.addEventListener("pointerdown", (event) => {
+    if (busy || !event.isPrimary || event.button) return;
+    settle();
+    if (busy) return; // that was the last street
+    map.setPointerCapture(event.pointerId);
+    press = { from: where(event), last: where(event), drawing: false, drew: false };
+  });
+  map.addEventListener("pointermove", (event) => {
+    if (!event.isPrimary) return;
+    const point = where(event);
+    if (!press) {
+      if (event.pointerType === "mouse") aim(busy ? null : target(point));
+      return;
+    }
+    if (!press.drawing && apart(press.from, point) < 12 * view.m) return;
+    press.drawing = true;
+    const steps = Math.ceil(apart(press.last, point) / (8 * view.m));
+    for (let i = 1; i <= steps && !busy; i++) follow(between(press.last, point, i / steps));
+    press.last = point;
+    if (pulled) press.drew = true;
+  });
+  map.addEventListener("pointerup", () => {
+    if (press && !busy) {
+      if (pulled) release();
+      else if (!press.drew) tap(press.from);
+    }
+    press = null;
+  });
+  map.addEventListener("pointercancel", () => { release(); press = null; });
+  map.addEventListener("pointerleave", () => aim(null));
+
+  function aim(at) {
+    map.classList.toggle("aim", !!at);
+    for (const way of nextOf(route)) way.band?.classList.toggle("aimed", at?.go === way);
+  }
+
+  addEventListener("keydown", (event) => {
+    const toward = { ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowLeft: [-1, 0] }[event.key];
+    if (busy || event.metaKey || event.ctrlKey || event.altKey || !(toward || event.key === "Backspace")) return;
+    event.preventDefault();
+    settle();
+    if (busy) return;
+    if (!toward) {
+      if (route.length) back(route.length - 1);
+      return;
+    }
+    // The way that starts most in that direction, and somewhat in it at least
+    const heading = ({ line }) => {
+      const [a, b] = [line.points[0], beginning(line, 40).pop()];
+      return ((b[0] - a[0]) * toward[0] + (b[1] - a[1]) * toward[1]) / apart(a, b);
+    };
+    const best = nextOf(route).reduce((a, b) => (a && heading(a) > heading(b) ? a : b), null);
+    if (best && heading(best) > .3) go(best);
+  });
+
+
+  /* The view: what's at the top left of the map, how many meters a pixel is (m), and how
+     big what's drawn on the streets is (k) */
+
+  let view, whole = false; // whole: the neighborhood shows, and no longer the level alone
+
+  function fit([x, y, width, height]) {
+    const style = getComputedStyle(map), side = (name) => parseFloat(style["padding" + name]);
+    const w = map.clientWidth - side("Left") - side("Right"), h = map.clientHeight - side("Top") - side("Bottom");
+    const m = Math.max(width / w, height / h);
+    return { m, x: x + width / 2 - (side("Left") + w / 2) * m, y: y + height / 2 - (side("Top") + h / 2) * m };
+  }
+
+  const xs = LEVEL.streets.flatMap(({ points }) => points.map(([x]) => x)), ys = LEVEL.streets.flatMap(({ points }) => points.map(([, y]) => y));
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+
+  function levelView() {
+    const seen = fit(box);
+    return { ...seen, k: seen.m * Math.min(Math.max(.8, 1.25 / seen.m), 1.5) }; // bigger on a big screen
+  }
+  const townView = () => ({ ...fit(TOWN), k: 2.7 });
+
+  // Show that view; town: how much of the neighborhood shows, from 0 to 1
+  function look(next, town) {
+    view = next;
+    drawing.setAttribute("viewBox", [view.x, view.y, map.clientWidth * view.m, map.clientHeight * view.m].join(" "));
+    drawing.style.setProperty("--k", view.k);
+    $(".town").style.opacity = Math.min(1, town * 2);
+    $(".level").style.opacity = $(".departure").style.opacity = 1 - Math.min(1, town * 2);
+  }
+
+  const settleView = () => look(whole ? townView() : levelView(), whole ? 1 : 0);
+
+  // Go to the other view, around the point that doesn't move
+  async function zoom(duration) {
+    whole = !whole;
+    const a = view, b = whole ? townView() : levelView();
+    const mix = (key, t) => a[key] * (b[key] / a[key]) ** t, still = (axis) => (b[axis] - a[axis]) / (a.m - b.m);
+    await animate(duration, (time) => {
+      const t = ease(time), m = mix("m", t);
+      look({ m, k: mix("k", t), x: a.x + still("x") * (a.m - m), y: a.y + still("y") * (a.m - m) }, whole ? t : 1 - t);
+    });
+    settleView();
+  }
+
+
+  /* The ending */
+
+  const title = $("h1"), question = title.textContent;
+
+  async function win() {
+    busy = true;
+    aim(null);
+    title.textContent = `${shown ? "Voilà" : "C’est"} le plus long des ${routes.length} trajets possibles.`;
+    document.body.dataset.state = "done";
+    $(".panel > .buttons").hidden = true;
+    await pause(1500);
+    $(".tally").hidden = true;
+    $(".card").hidden = false;
+    look(view, 0); // the card takes some of the map's room
+    zoom(2400);
+  }
+
+  $(".again").onclick = () => { settle(); if (!busy) back(0); };
+
+  // The longest route, from where this one left it
+  $(".show").onclick = async () => {
+    settle();
+    if (busy) return;
+    let same = 0;
+    while (same < route.length && route[same].street === longest[same].street) same++;
+    if (same < route.length) await back(same);
+    busy = shown = true;
+    leave();
+    await pause(500);
+    const from = lengthOf(route);
+    route = longest;
+    await slide(route, from, lengthOf(route), 400 + 1.9 * (lengthOf(route) - from));
+    arrive();
+  };
+
+  $(".replay").onclick = async () => {
+    $(".card").hidden = $(".gauge").hidden = $(".of").hidden = true;
+    $(".tally").hidden = false;
+    title.textContent = question;
+    route = [];
+    record = 0;
+    shown = false;
+    look(view, 1);
+    await zoom(1200);
+    busy = false;
+    arrive();
+  };
+
+  $(".crossings").textContent = crossings;
+  settleView();
+  arrive();
+  addEventListener("resize", () => { settle(); settleView(); });
+})();
+</script>
+</body>
+</html>
