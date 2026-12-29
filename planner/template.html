@@ -48,7 +48,7 @@
   .keys { margin-top: .5rem; min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; color: var(--link); text-decoration: underline; }
   .keys:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
   .stage { position: relative; pointer-events: none; }
-  .credit { position: absolute; right: 0; bottom: 0; padding: .375rem; font-size: .75rem; line-height: 1; color: var(--soft); text-decoration: none; pointer-events: auto; }
+  .credit { position: absolute; left: 0; bottom: 0; padding: .375rem; background: #fffc; border-radius: .25rem; font-size: .75rem; line-height: 1; color: var(--soft); text-decoration: none; pointer-events: auto; }
   .credit:hover { text-decoration: underline; }
 
   /* Phone: the title in the empty corner of the map, the card at the bottom. While the program
@@ -59,6 +59,7 @@
   h1 { margin: .35rem 0; font-size: clamp(1.25rem, 6.2vw, 1.625rem); }
   .facts { font-size: .875rem; line-height: 1.3; }
   .stage { margin: -3.75rem .5rem .75rem; }
+  @media (max-width: 21rem) { .stage { margin-top: -2.5rem; } }
   .card { margin: 0 .625rem .625rem; padding: .875rem 1rem; }
   .tally { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .km { font-size: 2.25rem; }
@@ -66,7 +67,7 @@
   .tries b { display: block; font-weight: inherit; }
   .tally:not([hidden]) ~ :is(.do, .say) { margin-top: .5rem; }
   .tally:not([hidden]) ~ .do:not(:empty) + .say { margin-top: .25rem; }
-  .do { font-size: 1.375rem; }
+  .do { font-size: clamp(1.125rem, 5.6vw, 1.375rem); }
   .say { margin-top: .25rem; font-size: .9375rem; line-height: 1.4; }
   .buttons { margin-top: .5rem; }
   body:not([data-stage="idle"]) header { position: absolute; visibility: hidden; }
@@ -84,6 +85,7 @@
     h1 { margin: .5rem 0 .75rem; font-size: clamp(1.75rem, 1rem + 2.1vw, 3rem); }
     .facts { font-size: 1.0625rem; }
     .stage, body:not([data-stage="idle"]) .stage { grid-area: 1 / 2 / 4 / 3; margin: 3vh 4vw 3vh 4rem; }
+    .credit { left: auto; right: 0; background: none; }
     .card { grid-area: 2 / 1; align-self: start; margin: clamp(1rem, 4vh, 2.25rem) 0 1rem var(--edge); padding: 1.25rem 1.5rem 1.375rem; }
     .tally { display: block; }
     .km { font-size: clamp(3rem, 1.5rem + 3.4vw, 4.75rem); }
@@ -100,7 +102,7 @@
     h1 { font-size: 1.5rem; margin: .25rem 0; }
     .ask, .facts { font-size: .875rem; }
     body:not([data-stage="idle"]) :is(.ask, .facts) { display: none; }
-    .stage, body:not([data-stage="idle"]) .stage { margin: .75rem 2vw .75rem 2rem; }
+    .stage, body:not([data-stage="idle"]) .stage { height: calc(100svh - 1.5rem); margin: .75rem 2vw .75rem 2rem; }
     .card { margin-top: .5rem; padding: .75rem 1rem; }
     .km { font-size: 2.25rem; }
     .do { font-size: 1.25rem; }
@@ -461,21 +463,24 @@
 
   // Words beside a point of the map, or under it on a narrow screen; never out of the window
   let onScreen = [1, 0, 0, 1, 0, 0];   // from the map to the canvas
-  function label(text, [x, y]) {
+  function label(words, [x, y]) {
     const [k, , , , left, top] = onScreen, dots = canvas.width / width;
-    let sx = (k * x + left) / dots, sy = (k * y + top) / dots;
+    let sx = (k * x + left) / dots, sy = (k * y + top) / dots, lines = [words.join(" et ")];
     pen.save();
     pen.setTransform(dots, 0, 0, dots, 0, 0);
     pen.font = "600 14px ui-sans-serif, -apple-system, system-ui, sans-serif";
     pen.textBaseline = "middle";
-    const wide = pen.measureText(text).width;
+    const measure = () => Math.max(...lines.map((line) => pen.measureText(line).width));
+    let wide = measure();
     if (sx + 16 + wide < width - 8) sx += 16;
     else if (sx - 16 - wide > 8 && width > 560) sx -= 16 + wide;
-    else { sx = Math.max(8, Math.min(sx - wide / 2, width - wide - 8)); sy += 22; }
-    pen.strokeStyle = PAPER; pen.lineWidth = 5;
-    pen.strokeText(text, sx, sy);
-    pen.fillStyle = INK;
-    pen.fillText(text, sx, sy);
+    else {
+      if (wide > width - 16) { lines = words.map((word, i) => i ? `et ${word}` : word); wide = measure(); }
+      sx = Math.max(8, Math.min(sx - wide / 2, width - wide - 8)); sy += 22;
+    }
+    pen.strokeStyle = PAPER; pen.lineWidth = 5; pen.fillStyle = INK;
+    lines.forEach((line, i) => { pen.strokeText(line, sx, sy + 18 * i); });
+    lines.forEach((line, i) => { pen.fillText(line, sx, sy + 18 * i); });
     pen.restore();
   }
 
@@ -591,7 +596,7 @@
     const tip = trace(run, 0, run.length * smooth(t));
     stroke(LINE, wide * .8);
     dot(tip, 6, INK, PAPER);
-    label("Ulysse", tip);
+    label(["Ulysse"], tip);
   }
 
   const middle = (s) => { const { x, y } = streets[s], line = measured(x.flatMap((_, i) => [x[i], y[i]])); return pointAt(line, line.length / 2); };
@@ -721,7 +726,7 @@
   // « Rue Provancher et rue Saint-Félix », beside their corner
   function drawName(corner) {
     const names = [...new Set([...ways[corner]].map((s) => streets[s].name).filter(Boolean))].slice(0, 2);
-    label(names.map((name, i) => i ? lower(name) : name).join(" et "), place(corner));
+    label(names.map((name, i) => i ? lower(name) : name), place(corner));
   }
 
 
