@@ -101,7 +101,8 @@
     header, body:not([data-stage="idle"]) header { padding-top: .75rem; }
     h1 { font-size: 1.5rem; margin: .25rem 0; }
     .ask, .facts { font-size: .875rem; }
-    body:not([data-stage="idle"]) :is(.ask, .facts) { display: none; }
+    body:not([data-stage="idle"]) :is(.ask, .facts), [data-stage="end"] h1 { display: none; }
+    .credit { left: 0; right: auto; background: #fffc; }
     .stage, body:not([data-stage="idle"]) .stage { height: calc(100svh - 1.5rem); margin: .75rem 2vw .75rem 2rem; }
     .card { margin-top: .5rem; padding: .75rem 1rem; }
     .km { font-size: 2.25rem; }
@@ -121,7 +122,7 @@
   <p class="facts"><span>Un quartier de Québec,</span> <span>92&nbsp;km de rues</span></p>
 </header>
 
-<div class="stage"><a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a></div>
+<div class="stage"><a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
 
 <section class="card">
   <div class="tally" hidden><p class="km"></p><p class="tries"><b></b> détours essayés</p></div>
@@ -941,11 +942,12 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     brush.stroke(town);
     brush.strokeStyle = SHUT;
     for (const s of shut.keys()) brush.stroke(streets[s].path);
-    brush.font = `italic ${px(13)}px ui-sans-serif, -apple-system, system-ui, sans-serif`;
+    const dots = canvas.width / width, x = (at[0] * (FRAME.x + FRAME.w) + at[4]) / dots - 4, y = (at[0] * 4890 + at[5]) / dots;
+    brush.setTransform(dots * detail, 0, 0, dots * detail, 0, 0);
+    brush.font = "italic 13px ui-sans-serif, -apple-system, system-ui, sans-serif";
     brush.textAlign = "right";
     brush.fillStyle = "#8ba3b0";
-    const river = view.k > .13 ? ["Fleuve Saint-Laurent"] : ["Fleuve", "Saint-Laurent"];
-    river.forEach((words, i) => brush.fillText(words, FRAME.x + FRAME.w - px(4), 4890 + i * px(15)));
+    (view.k > .13 ? ["Fleuve Saint-Laurent"] : ["Fleuve", "Saint-Laurent"]).forEach((words, i) => brush.fillText(words, x, y + 15 * i));
     return ground;
   }
 
@@ -1149,7 +1151,7 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     alone: "Personne ne ferme de rue\u00a0: le programme le fait.",
     again: "Le programme passe ailleurs, puis cherche encore.",
     opened: "La rue est rouverte. Le programme cherche encore.",
-    nowhere: "Plus aucune rue ne part de ce coin. Touchez un panneau pour rouvrir la sienne.",
+    nowhere: "Plus aucune rue ne part de ce coin. Un panneau touché rouvre sa rue.",
   };
   const say = (text) => { $(".say").textContent = text; };
   const todo = (text) => { $(".do").textContent = text; };
@@ -1239,7 +1241,7 @@ if (typeof module !== "undefined") module.exports = makeSearch;
   function finish() {
     go("end");
     ended = since;
-    $(".result").textContent = `${kilometers(km.goal)} depuis ce coin de rue, sans jamais croiser son chemin.`;
+    $(".result").textContent = order.length ? `${kilometers(km.goal)} depuis ce coin de rue, sans jamais croiser son chemin.` : "";
     todo("Le 8 mars 2026, Ulysse\u00a0Gagné a couru celui-ci.");
     say("");
   }
