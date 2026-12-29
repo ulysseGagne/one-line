@@ -830,12 +830,13 @@ if (typeof module !== "undefined") module.exports = makeSearch;
 
   /* The view: the whole neighborhood, and closer around the corner that was touched */
 
-  let width, height, ratio, view = null, wanted, closer = { at: -1e9, around: [0, 0], by: 1, hold: 0 };
+  let width, height, ratio, credit, view = null, wanted, closer = { at: -1e9, around: [0, 0], by: 1, hold: 0 };
   const xs = MAP.corners.map((c) => c[0]), ys = MAP.corners.map((c) => c[1]);
   const FRAME = { x: Math.min(...xs) - 40, y: Math.min(...ys) - 120, w: Math.max(...xs) - Math.min(...xs) + 80, h: Math.max(...ys) - Math.min(...ys) + 260 };
 
   function fit() {
     const box = $(".stage").getBoundingClientRect();
+    credit = $(".credit").getBoundingClientRect();
     if (innerWidth !== width || innerHeight !== height || devicePixelRatio !== ratio) {
       [width, height, ratio] = [innerWidth, innerHeight, devicePixelRatio];
       const dots = Math.min(3, ratio);
@@ -955,7 +956,9 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     brush.font = "italic 13px ui-sans-serif, -apple-system, system-ui, sans-serif";
     brush.textAlign = "right";
     brush.fillStyle = "#8ba3b0";
-    (view.k > .13 ? ["Fleuve Saint-Laurent"] : ["Fleuve", "Saint-Laurent"]).forEach((words, i) => brush.fillText(words, x, y + 15 * i));
+    const lines = view.k > .13 ? ["Fleuve Saint-Laurent"] : ["Fleuve", "Saint-Laurent"], long = Math.max(...lines.map((line) => brush.measureText(line).width));
+    const clear = x < credit.left || x - long > credit.right || y + 15 * lines.length - 11 < credit.top || y - 11 > credit.bottom;
+    if (clear) lines.forEach((line, i) => brush.fillText(line, x, y + 15 * i));
     return ground;
   }
 
@@ -1192,6 +1195,11 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     $(".keys").textContent = name === "idle" ? "Partir d’un coin au hasard" : "Fermer une rue au hasard";
   }
 
+  // Whoever plays with the keyboard finds the next button where the last one was
+  let typed = false;
+  addEventListener("click", (e) => { typed = !e.detail; }, true);
+  const keepPlace = () => { if (typed && document.activeElement === document.body) $(".card button:not([hidden])")?.focus(); };
+
   function idle() {
     id++;
     start = -1; ended = closings = 0;
@@ -1200,6 +1208,7 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     todo(mouse.matches ? "Cliquez sur un coin de rue." : "Touchez un coin de rue.");
     say(WORDS.idle);
     go("idle");
+    keepPlace();
   }
 
   function leave(corner) {
@@ -1232,6 +1241,8 @@ if (typeof module !== "undefined") module.exports = makeSearch;
       $(".go-on").hidden = false;
       later = { at: since + WAIT, act: finish };
     } else later = { at: since + 15000, act: () => close(order[Math.floor(order.length * .4)][0], WORDS.alone) };
+    $(".keys").hidden = !order.length;
+    keepPlace();
   }
 
   function change(question, ms, text) {
@@ -1263,6 +1274,7 @@ if (typeof module !== "undefined") module.exports = makeSearch;
     $(".result").textContent = order.length ? `Votre trajet\u00a0: ${kilometers(km.goal)} sans se croiser.` : "";
     todo("Celui-ci a été couru.");
     say("Le 8 mars 2026, Ulysse\u00a0Gagné a suivi le trajet trouvé par son programme\u00a0: 5\u00a0h\u00a019 de course.");
+    keepPlace();
   }
 
 
