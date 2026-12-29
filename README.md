@@ -40,6 +40,7 @@ On a 2019 laptop, Cap-Rouge gives a route of 58 km in about four minutes.
 - `src/`: the program. `src/solver.py` is the search.
 - `page/`: what the public page is made of. `python page/build.py` puts it together in `page/index.html`. The line on it is the run as the watch recorded it (`past-runs/`), and the gray streets are the ones it hasn't taken.
 - `play/`: a small game on seven real crossings, to try what the program does. `python play/build.py` puts it together in `play/index.html`.
+- `planner/`: a page where the search runs in the browser. Touch a corner of Cap-Rouge: it looks for the longest run from there, and closing a street sends it another way. It has its own search, `planner/search.js`, which goes around one block after another; `node planner/test.js` checks thousands of its routes. `python planner/build.py` puts the page together in `planner/index.html`.
 - `tests/`: `python -m unittest` runs them.
 
 The streets come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © its contributors, under the ODbL.

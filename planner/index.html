@@ -1140,11 +1140,12 @@ if (typeof module !== "undefined") module.exports = makeSearch;
   /* The stages: idle, a corner to touch; search; close, a street to close; end */
 
   let stage = "idle", since = 0, ended = 0, closings = 0;
+  let whenOpen = 0;   // how long the route was before the first street closed
   let later = null;   // what the page does by itself if nobody does anything: { at, act }
   const number = new Intl.NumberFormat("fr-CA"), oneDecimal = new Intl.NumberFormat("fr-CA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const kilometers = (meters) => `${oneDecimal.format(meters / 1000)}\u00a0km`;
   const WORDS = {
-    idle: "Un programme part de là et cherche le plus long trajet, sans jamais croiser son chemin.",
+    idle: "Un programme part de là et cherche le plus long trajet, sans passer deux fois au même coin.",
     rough: "Un premier trajet, au hasard, jusqu’à ce qu’il soit bloqué.",
     longer: "Le programme remplace un bout du trajet par un détour plus long. Puis un autre, et un autre.",
     shaken: "Plus de détour facile. Il défait un coin du trajet, le refait autrement, et garde ce qui est plus long.",
@@ -1205,7 +1206,8 @@ if (typeof module !== "undefined") module.exports = makeSearch;
       say(WORDS.nowhere);
     } else if (shut.size) {
       todo("");
-      say(`${kilometers(km.goal)} sans ${shut.size > 1 ? "ces rues" : "cette rue"}. Vous pouvez en fermer une autre.`);
+      const lost = Math.round(whenOpen / 100) - Math.round(km.goal / 100), far = Math.abs(lost) < 10 ? `${Math.abs(lost) * 100}\u00a0m` : kilometers(Math.abs(lost) * 100);
+      say(`Sans ${shut.size > 1 ? "ces rues" : "cette rue"}, ${lost > 0 ? `le trajet perd ${far}` : lost < 0 ? `le programme trouve ${far} de plus` : "le trajet reste aussi long"}. Vous pouvez en fermer une autre.`);
     } else {
       todo("Fermez une rue.");
       say(`${mouse.matches ? "Cliquez sur" : "Touchez"} la ligne\u00a0: le programme passera ailleurs.`);
@@ -1227,6 +1229,7 @@ if (typeof module !== "undefined") module.exports = makeSearch;
 
   function close(s, before = "") {
     const now = performance.now();
+    if (!shut.size) whenOpen = km.goal;
     closings++;
     shut.set(s, now);
     closer = { at: now, around: middle(s), by: 1.8, hold: 1500 };

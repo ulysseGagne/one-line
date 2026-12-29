@@ -3,8 +3,8 @@
 // The promise of the page: a route never passes a corner twice. Checked after every move of
 // thousands of searches, from every corner, with streets closed and opened along the way.
 //
-//   node planner/test.js        every corner 5 times (about 9 minutes)
-//   node planner/test.js 1      every corner once (about 2 minutes)
+//   node planner/test.js        every corner 5 times (about 4 minutes)
+//   node planner/test.js 1      every corner once (about 45 seconds)
 
 const assert = require("assert");
 const makeSearch = require("./search.js");
