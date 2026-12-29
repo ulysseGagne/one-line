@@ -1,10 +1,10 @@
 // planner/test.js
 //
-// The promise of the page: a route never passes a corner twice. Checked after every step of
+// The promise of the page: a route never passes a corner twice. Checked after every move of
 // thousands of searches, from every corner, with streets closed and opened along the way.
 //
-//   node planner/test.js        every corner 5 times (about 3 minutes)
-//   node planner/test.js 1      every corner once
+//   node planner/test.js        every corner 5 times (about 9 minutes)
+//   node planner/test.js 1      every corner once (about 2 minutes)
 
 const assert = require("assert");
 const makeSearch = require("./search.js");
@@ -18,7 +18,7 @@ assert.equal(search.blocks.length, m - n + 1, "a map without crossing streets ha
 // What the page keeps: the streets of the route, changed only by the steps
 let start, shown;
 const closed = new Set();
-const count = { searches: 0, steps: 0, pieces: 0, closings: 0, openings: 0, nowhere: 0 };
+const count = { searches: 0, steps: 0, moves: 0, closings: 0, openings: 0, nowhere: 0 };
 
 // The streets of a piece follow each other from its corner; returns the corner where they end
 function follow(at, streets) {
@@ -29,37 +29,43 @@ function follow(at, streets) {
   return at;
 }
 
-function show(step) {
+function show({ moves, length, end }) {
   count.steps++;
-  for (const { at, goes, comes } of step.pieces) {
-    count.pieces++;
-    assert(goes.length || comes.length);
-    if (goes.length && comes.length) assert.equal(follow(at, goes), follow(at, comes), "both sides of a piece end at the same corner");
-    else follow(at, goes.length ? goes : comes);
-    for (const s of goes) { assert(shown.has(s), "a street that goes was on the route"); shown.delete(s); }
-    for (const s of comes) { assert(!shown.has(s), "a street that comes wasn't"); shown.add(s); }
+  let line;
+  for (const pieces of moves) {
+    count.moves++;
+    assert(pieces.length);
+    for (const { at, goes, comes } of pieces) {
+      assert(goes.length || comes.length);
+      if (goes.length && comes.length) assert.equal(follow(at, goes), follow(at, comes), "both sides of a piece end at the same corner");
+      else follow(at, goes.length ? goes : comes);
+      for (const s of goes) { assert(shown.has(s), "a street that goes was on the route"); shown.delete(s); }
+    }
+    for (const { comes } of pieces) for (const s of comes) { assert(!shown.has(s), "a street that comes wasn't"); shown.add(s); }
+    line = walk();
   }
-  check(step);
+  assert.equal(line.end, end, "the route ends where it says");
+  assert.equal(line.length, length, "it's as long as it says");
+  for (const s of shown) assert(!closed.has(s), "a closed street on the route");
 }
 
-function check({ length, end }) {
+// The route as the page shows it, from its start: one line that never passes a corner twice
+function walk() {
   const passed = new Set([start]);
-  let corner = start, last = -1, sum = 0, streets = 0;
+  let end = start, last = -1, length = 0, streets = 0;
   for (;;) {
-    const next = Array.from(ways[corner]).filter((s) => shown.has(s) && s !== last);
+    const next = Array.from(ways[end]).filter((s) => shown.has(s) && s !== last);
     assert(next.length <= 1, "one street in, one street out");
     if (!next.length) break;
     last = next[0];
-    corner = across(last, corner);
-    assert(!passed.has(corner), "a corner passed twice");
-    passed.add(corner);
-    assert(!closed.has(last), "a closed street on the route");
-    sum += meters[last];
+    end = across(last, end);
+    assert(!passed.has(end), "a corner passed twice");
+    passed.add(end);
+    length += meters[last];
     streets++;
   }
   assert.equal(streets, shown.size, "the route is one line");
-  assert.equal(corner, end, "it ends where it says");
-  assert.equal(sum, length, "it's as long as it says");
+  return { end, length };
 }
 
 const times = Number(process.argv[2] || 5), longest = [];

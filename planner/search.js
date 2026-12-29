@@ -11,7 +11,8 @@
 //      longer, it stays; if not, the blocks are put back as they were.
 //   4. When a street is closed, the same around it, until the route goes another way.
 //
-// Every step says which streets the route leaves and which it takes, so that a page can show it.
+// Every step says which streets the route leaves and which it takes, one move after another, so
+// that a page can show it: after each move, the route is still one line.
 // It runs in a worker of the page (planner/template.html), and in Node for its tests
 // (planner/test.js).
 
@@ -190,10 +191,10 @@ function makeSearch(map) {
     if (on[s]) { if (accept(-weight[s])) giveBack(s); return; }
     const other = across(s, end);
     if (!taken[other]) { if (accept(weight[s])) take(s); return; }
-    let corner = end, let_go = -1;
-    while (corner !== other) { let_go = streetOn(corner, let_go); corner = across(let_go, corner); }
-    const meters = weight[s] - weight[let_go];
-    if (accept(meters)) { on[s] = 1; on[let_go] = 0; end = across(let_go, other); length += meters; }
+    let corner = end, dropped = -1;
+    while (corner !== other) { dropped = streetOn(corner, dropped); corner = across(dropped, corner); }
+    const meters = weight[s] - weight[dropped];
+    if (accept(meters)) { on[s] = 1; on[dropped] = 0; end = across(dropped, other); length += meters; }
   }
 
   // Around a corner, `count` blocks: hot at first, when shorter sides pass easily, then colder
@@ -264,7 +265,8 @@ function makeSearch(map) {
     return { at: turned ? piece.end : piece.at, goes: [], comes: [], [kind]: streets };
   }
 
-  // The way from the route before to the route now, one block at a time when there is one
+  // The moves from the route before to the route now: one block at a time when there's such a
+  // way, and what's left at once
   function unfold(before) {
     const now = copy(), list = [];
     if (end === before.end) {
@@ -290,15 +292,16 @@ function makeSearch(map) {
         [last] = left.splice(best, 1);
         const was = on.slice();
         goAround(last, meters);
-        list.push(...pieces(was, on, end, end));
+        list.push(pieces(was, on, end, end));
       }
     } else put(before);
-    list.push(...pieces(on, now.on, end, now.end));
+    const rest = pieces(on, now.on, end, now.end);
+    if (rest.length) list.push(rest);
     put(now);
     return list;
   }
 
-  const step = (list, more) => ({ pieces: list, length, tries, end, ...more });
+  const step = (moves, more) => ({ moves, length, tries, end, ...more });
 
   // ---- What the page asks for ----
 
@@ -306,9 +309,9 @@ function makeSearch(map) {
   function begin(corner, seed) {
     state = seed | 0;
     weight.set(meters); on.fill(0); taken.fill(0);
-    start = end = corner; taken[corner] = 1; length = tries = 0; around_first = null;
+    start = end = corner; taken[corner] = 1; length = tries = 0; change = null;
     walks(200);
-    return [step(pieces(new Uint8Array(m), on, start, end), { rough: true }), ...grow()];
+    return [step([pieces(new Uint8Array(m), on, start, end)], { rough: true }), ...grow()];
   }
 
   function grow() {
@@ -321,20 +324,25 @@ function makeSearch(map) {
       if (further !== undefined) take(further);
       else if (best >= 0) goAround(best, most);
       else return steps;
-      steps.push(step(pieces(was, on, oldEnd, end)));
+      steps.push(step([pieces(was, on, oldEnd, end)]));
     }
   }
 
-  // Searches for so many milliseconds; around one corner first, if a street was just closed there
-  let around_first = null;
+  // Searches for so many milliseconds. After a street closes or opens, near it first: the closest
+  // of a few corners taken at random
+  let change = null;
+  const toChange = (corner) => apart(map.corners[corner], map.corners[change.corner]);
+  function somewhere() {
+    if (!change || change.left-- <= 0) return upTo(n);
+    return Array.from({ length: 4 }, () => upTo(n)).reduce((a, b) => toChange(a) < toChange(b) ? a : b);
+  }
+
   function work(ms) {
     const until = performance.now() + ms, steps = [];
     if (on.indexOf(1) < 0) return steps;
     while (performance.now() < until) {
       const before = copy();
-      let corner = upTo(n);
-      if (around_first && around_first.left-- > 0) corner = Array.from({ length: 4 }, () => upTo(n)).reduce((a, b) => apart(map.corners[a], map.corners[around_first.corner]) < apart(map.corners[b], map.corners[around_first.corner]) ? a : b);
-      shake(corner, 10 + upTo(90));
+      shake(somewhere(), 10 + upTo(90));
       if (length > before.length) steps.push(step(unfold(before)));
       else put(before);
     }
@@ -346,7 +354,7 @@ function makeSearch(map) {
   function close(s) {
     const wasOn = on[s], before = copy();
     weight[s] = CLOSED;
-    around_first = { corner: from[s], left: 300 };
+    change = { corner: from[s], left: 300 };
     if (!wasOn) return [];
     length += CLOSED - meters[s];
     const broken = copy();
@@ -356,22 +364,23 @@ function makeSearch(map) {
       shake(i % 2 ? from[s] : to[s], 6 + upTo(6 + i));
       if (length >= 0 && (!best || length > best.length)) best = copy();
     }
-    if (best) { put(best); return [step(pieces(before.on, on, before.end, end), { closing: s })]; }
+    if (best) { put(best); return [step([pieces(before.on, on, before.end, end)], { closing: s })]; }
     put(broken);
     while (on[s]) giveBack(streetOn(end, -1));
     walks(60);
-    return [step(pieces(before.on, on, before.end, end), { closing: s }), ...grow()];
+    return [step([pieces(before.on, on, before.end, end)], { closing: s }), ...grow()];
   }
 
   function open(s) {
     weight[s] = meters[s];
-    around_first = { corner: from[s], left: 300 };
+    change = { corner: from[s], left: 300 };
     return grow();
   }
 
   return {
     begin, work, close, open, points, across, ways, from, to, meters, blocks,
     get route() { return { start, end, length, on: on.slice() }; },
+    get tries() { return tries; },
   };
 }
 
