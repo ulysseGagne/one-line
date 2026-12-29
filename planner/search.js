@@ -9,7 +9,8 @@
 //   3. When no block helps anymore, a few neighboring blocks at a time are shaken: shorter sides
 //      are allowed for a while, less and less (simulated annealing). If the route comes out
 //      longer, it stays; if not, the blocks are put back as they were.
-//   4. When a street is closed, the same around it, until the route goes another way.
+//   4. When a street of the route is closed, the route is cut in two there: the smallest change
+//      that makes one line again is kept, then the search goes on.
 //
 // Every step says which streets the route leaves and which it takes, one move after another, so
 // that a page can show it: after each move, the route is still one line.
@@ -350,43 +351,42 @@ function makeSearch(map) {
   }
 
   // Closes a street. If the route takes it, the route goes another way, with as little change as
-  // possible: the search does the rest. If there's no other way, the route stops there, and leaves
-  // again from the last corner before.
+  // possible: the search does the rest.
   function close(s) {
-    const before = copy();
     weight[s] = CLOSED;
     change = { corner: from[s], left: 300 };
     if (!on[s]) return [];
-    length += CLOSED - meters[s];
-    const around = wayAround(s);
-    if (around) put(around);
-    else {
-      while (on[s]) giveBack(streetOn(end, -1));
-      walks(60);
-    }
-    return [step([pieces(before.on, on, before.end, end)], { closing: s }), ...(around ? [] : grow())];
+    const before = copy();
+    wayAround(s);
+    return [step([pieces(before.on, on, before.end, end)], { closing: s }), ...grow()];
   }
 
-  // Blocks taken at random near the closed street, until the route is out of it. The smallest
-  // change of many tries, and rather one detour, easy to see, than a few smaller ones.
+  // The closed street cuts the route in two. From some corner of the first part, the route goes
+  // through free corners to some corner of the second, and follows it, one way or the other; or
+  // it just stops at the cut. Of all these, the smallest change.
   function wayAround(s) {
-    const broken = copy(), near = blocksNear(from[s]), found = new Map();
-    for (let i = 0; i < 400; i++) {
-      put(broken);
-      const count = 2 + upTo(14);
-      for (let j = 0; j < 500 && length < 0; j++) {
-        const b = near[upTo(count)], meters = gain(b);
-        if (meters >= 0 || random() < Math.exp(meters / HOT)) goAround(b, meters);
-      }
-      if (length < 0) continue;
-      let changed = 0;
-      for (let t = 0; t < m; t++) if (on[t] !== broken.on[t]) changed += meters[t];
-      found.set(changed, copy());
+    const line = [], stops = [start], far = [0];   // the route's streets, its corners, how far each is
+    while (stops.at(-1) !== end) {
+      const t = streetOn(stops.at(-1), line.at(-1) ?? -1);
+      line.push(t); stops.push(across(t, stops.at(-1))); far.push(far.at(-1) + meters[t]);
     }
-    put(broken);
-    const sizes = [...found.keys()].sort((a, b) => a - b);
-    const one = sizes.find((size) => size < 4 * sizes[0] && pieces(broken.on, found.get(size).on, end, end).length === 1);
-    return found.get(one ?? sizes[0]);
+    const cut = line.indexOf(s), last = line.length, place = new Map(stops.map((corner, i) => [corner, i]));
+    let best = { changed: far[last] - far[cut], leaves: cut, by: [], rest: [] };
+    for (let i = cut; i >= 0; i--) {
+      const paths = new Map([[stops[i], []]]);
+      for (const [corner, path] of paths) for (const t of ways[corner]) {
+        const other = across(t, corner), j = place.get(other), by = [...path, t];
+        if (weight[t] === CLOSED || paths.has(other) || j <= cut) continue;
+        if (j === undefined) { paths.set(other, by); continue; }
+        const changed = far[cut + 1] - far[i] + by.reduce((sum, w) => sum + meters[w], 0);
+        const onward = changed + far[j] - far[cut + 1], back = changed + far[last] - far[j];
+        if (onward < best.changed) best = { changed: onward, leaves: i, by, rest: line.slice(j) };
+        if (back < best.changed) best = { changed: back, leaves: i, by, rest: line.slice(cut + 1, j).reverse() };
+      }
+    }
+    on.fill(0); taken.fill(0);
+    end = start; taken[start] = 1; length = 0;
+    for (const t of [...line.slice(0, best.leaves), ...best.by, ...best.rest]) take(t);
   }
 
   function open(s) {

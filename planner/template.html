@@ -19,12 +19,12 @@
 
   /* The map is under everything; the words let the finger through */
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: manipulation; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-  [data-stage="search"] canvas, [data-stage="end"] canvas { cursor: default; }
   header, .card { position: relative; pointer-events: none; }
   .card :is(a, button) { pointer-events: auto; }
 
   .ask { color: var(--soft); text-wrap: balance; }
-  .facts { font-weight: 600; text-wrap: balance; }
+  .facts { font-weight: 600; }
+  .facts span { display: inline-block; }
 
   .card { background: var(--paper); border: 1px solid var(--hairline); border-radius: 1rem; }
   .km { font-weight: 700; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -116,7 +116,7 @@
 <header>
   <p class="ask">Jusqu’où courir sans jamais croiser son propre chemin?</p>
   <h1>Cap&#8209;Rouge, d’une seule ligne</h1>
-  <p class="facts">Un quartier de Québec, 92&nbsp;km de rues</p>
+  <p class="facts"><span>Un quartier de Québec,</span> <span>92&nbsp;km de rues</span></p>
 </header>
 
 <div class="stage"><a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a></div>
@@ -166,7 +166,7 @@
     return (question) => {
       q = question;
       clearTimeout(timer);
-      const steps = q.close !== undefined ? search.close(q.close) : q.open !== undefined ? search.open(q.open) : search.begin(q.from, q.seed);
+      const steps = q.from !== undefined ? search.begin(q.from, q.seed) : q.close !== undefined ? search.close(q.close) : q.open !== undefined ? search.open(q.open) : [];
       answer({ id: q.id, steps, tries: search.tries });
       until = performance.now() + q.ms;
       timer = setTimeout(work);
@@ -314,7 +314,7 @@
      seen, then faster and faster, then slowly again when longer routes get rare */
 
   const WAIT = 9000;   // as long as .go-on takes to fill up
-  let id = 0, moves = [], due = 0, shown = 0, resting = false, live = 0;
+  let id = 0, moves = [], due = 0, shown = 0, resting = false, live = 0, hurried = false;
   const km = { now: 0, goal: 0 }, tries = { now: 0, goal: 0 };
 
   function found(a) {
@@ -326,7 +326,7 @@
 
   function play(now) {
     while (moves.length && now >= due) {
-      const move = moves.shift(), pause = show(move, now), hurry = moves.some((m) => m.closing !== undefined);
+      const move = moves.shift(), pause = show(move, now), hurry = hurried || moves.some((m) => m.closing !== undefined);
       due = Math.max(due, now - 100) + (hurry && move.closing === undefined ? 0 : pause);
     }
     if (!moves.length && now >= due) {
@@ -361,49 +361,52 @@
     return time + 700;
   }
 
-  // Where a street closed, the line breaks and its two ends let go; then the streets around make
-  // room, and the line goes another way
+  // Where a street closed, the line breaks and lets go on both sides; so does the end of the
+  // route, when it's lost. Then what's new draws itself, and joins the line again.
   const LET_GO = 350, GAP = 220;   // meters on each side, milliseconds
   function snap({ pieces, closing }, now) {
     if (still.matches) { for (const piece of pieces) sweep(piece, now, 0); follow(); return 0; }
-    const piece = pieces.find((p) => p.goes.includes(closing)), gone = new Set(pieces.flatMap((p) => p.goes));
-    const old = order.map(([s]) => s), first = old.findIndex((s) => piece.goes.includes(s)), last = first + piece.goes.length - 1;
-    const before = letGo(old, first, -1, gone), after = letGo(old, last, 1, gone);
-    const cornerBefore = (i) => order[i][1] ? from[old[i]] : to[old[i]];
-    const at = cornerBefore(first - before.length), broken = [...before, ...old.slice(first, last + 1), ...after];
+    const ease = (t) => 1 - (1 - t) ** 3, route = order.map(([s]) => s), stays = new Set(route);
+    for (const { goes } of pieces) for (const s of goes) stays.delete(s);
+    const { goes } = pieces.find((p) => p.goes.includes(closing));
+    const [first, last] = [0, -1].map((i) => route.indexOf(goes.at(i))).sort((a, b) => a - b);
+    const before = letGo(route, first, -1, stays), after = letGo(route, last, 1, stays), broken = [...before, ...route.slice(first, last + 1), ...after];
+    const [s, forward] = order[first - before.length], at = forward ? from[s] : to[s];
+    const line = seen(at, broken, now), cut = (seen(at, broken.slice(0, broken.indexOf(closing)), now).length + streets[closing].length / 2) / line.length;
+    const recoil = Math.min(1100, 320 + line.length / 12);
+    bands.push({ line, at: now, time: recoil, low: () => 0, high: (t) => cut * (1 - ease(t)) });
+    bands.push({ line, at: now, time: recoil, low: (t) => cut + (1 - cut) * ease(t), high: () => 1 });
 
-    const line = seen(at, broken, now), cut = seen(at, broken.slice(0, broken.indexOf(closing)), now).length + streets[closing].length / 2;
-    const recoil = Math.min(1100, 320 + line.length / 12), share = cut / line.length, ease = (t) => 1 - (1 - t) ** 3;
-    bands.push({ line, at: now, time: recoil, low: () => 0, high: (t) => share * (1 - ease(t)) });
-    bands.push({ line, at: now, time: recoil, low: (t) => share + (1 - share) * ease(t), high: () => 1 });
-
-    const comes = piece.at === cornerBefore(first) ? piece.comes : piece.comes.toReversed();
-    const lost = piece.goes.length && !piece.comes.length;   // no detour in one piece: the two ends come back alone
-    const back = lost ? [[at, before], [end, order.slice(last + 1).length ? after.toReversed() : []]] : [[at, [...before, ...comes, ...after]]];
-    if (lost && after.length) back[1][0] = after.reduce((c, s) => across(s, c), cornerBefore(last + 1));
-    const then = now + recoil + GAP;
-    let time = 0;
-    for (const [corner, list] of back) {
-      if (!list.length) continue;
-      const fresh = seen(corner, list, now), took = Math.min(1000, 350 + fresh.length / 3);
-      const hot = seen(at, before, now).length;
-      bands.push({ line: fresh, at: then, time: took, low: () => 0, high: (t) => t * (2 - t), head: !lost, streets: list, hot: lost ? null : [before.length ? hot : 0, hot + seen(cornerBefore(first), comes, now).length] });
-      time = Math.max(time, took);
+    const fresh = new Set([...before, ...after]), then = now + recoil + GAP;
+    for (const p of pieces) {
+      if (p.goes !== goes && p.goes.length) bands.push({ line: seen(p.at, p.goes, now), at: now, time: recoil, low: () => 0, high: (t) => 1 - ease(t) });
+      for (const s of p.goes) { on.delete(s); moving.delete(s); born.delete(s); }
+      for (const s of p.comes) { on.add(s); fresh.add(s); born.set(s, then); }
     }
-    for (const s of piece.goes) { on.delete(s); moving.delete(s); born.delete(s); }
-    for (const s of piece.comes) { on.add(s); born.set(s, then + time); }
-    for (const other of pieces) if (other !== piece) sweep(other, now + recoil, 450);
     follow();
-    return recoil + GAP + time + 150;
+    let longest = 0, corner = start, list = [];
+    const leaves = () => {
+      if (!list.length) return;
+      const line = seen(corner, list, now), time = Math.min(1000, 350 + line.length / 3), far = (i) => seen(corner, list.slice(0, i), now).length;
+      const news = list.map((s) => born.has(s) && born.get(s) === then), hot = news.includes(true) && [far(news.indexOf(true)), far(news.lastIndexOf(true) + 1)];
+      bands.push({ line, at: then, time, low: () => 0, high: (t) => t * (2 - t), head: true, streets: list, hot });
+      corner = list.reduce((c, s) => across(s, c), corner);
+      longest = Math.max(longest, time);
+      list = [];
+    };
+    for (const [s] of order) if (fresh.has(s)) list.push(s); else { leaves(); corner = across(s, corner); }
+    leaves();
+    for (const { comes } of pieces) for (const s of comes) born.set(s, then + longest);
+    return recoil + GAP + longest + 150;
   }
 
-  // The streets of the route next to its i-th, going back or forth, that stay and that let go
-  function letGo(old, i, way, gone) {
+  // The streets of the route next to its i-th, going back or forth, that let go with it
+  function letGo(route, i, way, stays) {
     const list = [];
-    for (let far = 0; far < LET_GO; far += streets[old[i]].length) {
+    for (let far = 0; far < LET_GO; far += streets[route[i]].length) {
       i += way;
-      if (i < 0 || i >= old.length || gone.has(old[i])) break;
-      list.push(old[i]);
+      if (!stays.has(route[i])) break;
+      list.push(route[i]);
     }
     return way < 0 ? list.reverse() : list;
   }
@@ -500,6 +503,7 @@
       pen.fill();
     }
 
+    bands = bands.filter((b) => now < b.at + b.time);
     const color = ended ? mix([252, 76, 2], [255, 217, 201], smooth((now - ended) / 900)) : LINE;
     drawRoute(now, color, wide);
     drawBands(now, color, wide);
@@ -530,7 +534,8 @@
     brush.font = `italic ${px(13)}px ui-sans-serif, -apple-system, system-ui, sans-serif`;
     brush.textAlign = "right";
     brush.fillStyle = "#8ba3b0";
-    brush.fillText("Fleuve Saint-Laurent", FRAME.x + FRAME.w - px(4), 4890);
+    const river = view.k > .13 ? ["Fleuve Saint-Laurent"] : ["Fleuve", "Saint-Laurent"];
+    river.forEach((words, i) => brush.fillText(words, FRAME.x + FRAME.w - px(4), 4890 + i * px(15)));
     return ground;
   }
 
@@ -565,7 +570,6 @@
 
   // Lines that draw themselves
   function drawBands(now, color, wide) {
-    bands = bands.filter((b) => now < b.at + b.time);
     for (const b of bands) {
       if (now < b.at) continue;
       const t = (now - b.at) / b.time, length = b.line.length, low = b.low(t) * length, high = b.high(t) * length;
@@ -735,6 +739,7 @@
     alone: "Personne ne ferme de rue\u00a0: le programme le fait.",
     again: "Le programme passe ailleurs, puis cherche encore.",
     opened: "La rue est rouverte. Le programme cherche encore.",
+    nowhere: "Plus aucune rue ne part de ce coin. Touchez un panneau pour rouvrir la sienne.",
   };
   const say = (text) => { $(".say").textContent = text; };
   const todo = (text) => { $(".do").textContent = text; };
@@ -772,7 +777,7 @@
     idle();
     const now = performance.now();
     start = end = corner;
-    shown = live = 0; resting = false; due = now + 250;
+    shown = live = 0; resting = hurried = false; due = now + 250;
     km.now = km.goal = tries.now = tries.goal = 0;
     closer = { at: now, around: place(corner), by: 2.4, hold: 650 };
     todo(""); say(WORDS.rough);
@@ -783,7 +788,10 @@
   // The search is over: a street to close. If nobody closes one, the program does, and says so.
   function rested() {
     go("close");
-    if (shut.size) {
+    if (!order.length) {
+      todo("");
+      say(WORDS.nowhere);
+    } else if (shut.size) {
       todo("");
       say(`${kilometers(km.goal)} sans ${shut.size > 1 ? "ces rues" : "cette rue"}. Vous pouvez en fermer une autre.`);
     } else {
@@ -842,8 +850,10 @@
   const signNear = (x, y, far) => nearest([...shut.keys()].map((s) => [s, middle(s)]), x, y, far);
 
   canvas.addEventListener("click", ({ clientX: x, clientY: y }) => {
+    // During the search, another corner starts another one; once the long detours are all there,
+    // a touch goes straight to what comes next
     const now = performance.now(), again = (stage === "end" && now > since + 7500) || (stage === "search" && now > since + 800);
-    if (stage === "idle" || again) {
+    if (stage === "search" && shown > growth && growth) { if (!hurried) { hurried = true; ask({ id, ms: 0 }); } } else if (stage === "idle" || again) {
       const corner = cornerNear(x, y, again ? 50 : 120);
       if (corner !== null) leave(corner); else hint = null;
     } else if (stage === "close" && now > since + 300) {
@@ -886,6 +896,7 @@
     if (stage !== "idle") {
       $(".km").textContent = kilometers(km.now);
       $(".tries b").textContent = number.format(Math.round(tries.now));
+      $(".tries").style.visibility = tries.now < 1 ? "hidden" : "";
     }
     draw(now);
   }
