@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Rounds</title>
+<!--
+  Plays the page by itself, like someone who touches anywhere at any moment and sometimes turns
+  their phone, and checks at every image that the route is still one line that never passes a
+  corner twice. Some rounds are frantic, some calm; one in five, nobody touches anything after
+  the start, and the page has to reach its end alone.
+
+  The page is index.html, as it is online, with nothing painted, searches of 60 ms, and a clock
+  moved by hand: a minute plays about a hundred rounds.
+
+  From the repository's folder: python3 -m http.server 8000 --bind 127.0.0.1
+  A phone:     http://127.0.0.1:8000/planner/rounds.html
+  A computer:  http://127.0.0.1:8000/planner/rounds.html?size=1200x700&hurry=.3
+-->
+<body style="margin: 0; background: #777; color: #fff; font: 14px/1.5 monospace">
+<script>
+  const options = new URLSearchParams(location.search);
+  let [width, height] = (options.get("size") || "393x660").split("x").map(Number);
+  const seconds = +(options.get("seconds") || 60);
+  const hurry = +(options.get("hurry") || .15);   // the most frantic round: chances of a touch, ten times a second
+
+  const report = { rounds: 0, images: 0, touches: 0, closings: 0, openings: 0, turns: 0, ends: 0, endsAlone: 0, longestAlone: 0, problems: [] };
+  const problem = (what) => report.problems.push(`round ${report.rounds}: ${what}`);
+
+  // What's added to the page: a clock that only moves when it's told to...
+  const CLOCK = `<script>{
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = (q) => ${width < 800} && q.includes("hover") ? { matches: false } : media(q);
+    for (const paint of ["fill", "stroke", "fillRect", "drawImage", "fillText", "strokeText"]) CanvasRenderingContext2D.prototype[paint] = () => {};
+    let now = 1000, next = [];
+    performance.now = () => now;
+    window.requestAnimationFrame = (f) => next.push(f);
+    window.pass = (ms, step) => {
+      for (const end = now + ms; now < end;) { now += step; const all = next; next = []; all.forEach((f) => f(now)); }
+    };
+  }<\/script>\n`;
+  // ... and a window on what the checks look at
+  const INSIDE = `window.inside = { across, ways, on, shut, middle, meters: (s) => MAP.streets[s][2],
+    get start() { return start; }, get order() { return order; }, get moves() { return moves; }, get stage() { return stage; },
+    get view() { return view; }, get resting() { return resting; }, get later() { return later; } };\n`;
+
+  async function load() {
+    let page = await (await fetch("index.html")).text();
+    const change = (from, to) => {
+      if (page.split(from).length !== 2) throw new Error(`the page changed, « ${from.trim()} » isn't there once: fix rounds.html`);
+      page = page.replace(from, () => to);
+    };
+    change('<script class="search">', CLOCK + '<script class="search">');
+    change("ms: 11000 }", "ms: 60 }");
+    change("...question, ms }", "...question, ms: 60 }");
+    change("\n  idle();\n  fit();\n", `\n  ${INSIDE}  idle();\n  fit();\n`);
+    frame.style.cssText = "display: block; border: 0; background: #fff";
+    size();
+    frame.srcdoc = page;
+    document.body.append(frame);
+    await new Promise((loaded) => frame.onload = loaded);
+    return frame.contentWindow;
+  }
+
+  let page, inside;
+  const frame = document.createElement("iframe");
+  function size() { frame.width = width; frame.height = height; }
+
+  function check() {
+    const { start, order, stage, moves, shut, on, resting, later } = inside;
+    if (stage === "idle") return;
+    const passed = new Set([start]);
+    let at = start;
+    for (const [street] of order) {
+      if (![...inside.ways[at]].includes(street)) return problem(`the line jumps at corner ${at}`);
+      at = inside.across(street, at);
+      if (passed.has(at)) return problem(`corner ${at} passed twice`);
+      passed.add(at);
+    }
+    if (order.length !== on.size) problem(`${on.size} streets lit, ${order.length} in the line`);
+    if (!moves.length && !resting && later && [...shut.keys()].some((s) => on.has(s))) problem("the line takes a closed street");
+  }
+
+  // The kilometers written at the end are those of the line; without a line, none are
+  function checkTheEnd() {
+    const words = page.document.querySelector(".result").textContent;
+    const written = parseFloat(words.replace(/^\D+/, "").replace(",", ".")) || 0;
+    const real = inside.order.reduce((sum, [street]) => sum + inside.meters(street), 0) / 1000;
+    if (Math.abs(written - real) > .06) problem(`says « ${words} », the line has ${real.toFixed(2)} km`);
+  }
+
+  function touch(x, y) {
+    report.touches++;
+    const there = page.document.elementFromPoint(x, y);
+    if (there && !there.closest("a")) there.dispatchEvent(new page.MouseEvent("click", { clientX: x, clientY: y, bubbles: true }));
+  }
+  const anywhere = () => touch(Math.random() * width, Math.random() * height);
+  const theStreet = (street) => { const [x, y] = inside.middle(street), { k, x: left, y: top } = inside.view; touch(x * k + left, y * k + top); };
+  const oneOf = (list) => list[Math.floor(Math.random() * list.length)];
+
+  function doSomething() {
+    const chance = Math.random();
+    if (chance < .5 && inside.stage === "close" && inside.order.length) { report.closings++; theStreet(oneOf(inside.order)[0]); }
+    else if (chance < .6 && inside.shut.size) { report.openings++; theStreet(oneOf([...inside.shut.keys()])); }
+    else if (chance < .61) { report.turns++; [width, height] = [height, width]; size(); }
+    else if (chance < .7) oneOf([...page.document.querySelectorAll("button")].filter((b) => b.offsetWidth > 2 && !b.disabled))?.click();
+    else anywhere();
+  }
+
+  // The search answers from another thread: leaves it a moment
+  const channel = new MessageChannel();
+  const breathe = () => new Promise((next) => { channel.port1.onmessage = next; channel.port2.postMessage(0); });
+
+  async function round() {
+    report.rounds++;
+    const alone = Math.random() < .2, pace = alone ? 0 : hurry * Math.random() ** 2;
+    let stage = inside.stage, spent = 0;
+    if (stage === "idle") { page.pass(300 + Math.random() * 3000, 50); anywhere(); }
+    // One minute of the page's time, or until its end when it's left alone
+    while (spent < (alone ? 400000 : 60000)) {
+      page.pass(100, 50);
+      spent += 100;
+      report.images += 2;
+      check();
+      if (inside.stage !== stage) {
+        stage = inside.stage;
+        if (stage === "end") { report.ends++; checkTheEnd(); }
+      }
+      // The last screen gets its share of touches, however calm the round
+      if (!alone && Math.random() < (stage === "end" ? hurry : pace)) doSomething();
+      if (stage === "end" && (alone || Math.random() < .02)) {
+        if (alone) { report.endsAlone++; report.longestAlone = Math.max(report.longestAlone, spent / 1000); page.pass(9000, 50); }
+        page.document.querySelector(".again").click();
+        return;
+      }
+      await breathe();
+    }
+    if (alone && stage !== "idle") problem(`left alone, still in « ${stage} » after seven minutes`);
+  }
+
+  (async () => {
+    page = await load();
+    inside = page.inside;
+    page.addEventListener("error", (e) => problem(`error: ${e.message}, line ${e.lineno}`));
+    page.addEventListener("unhandledrejection", (e) => problem(`error: ${e.reason}`));
+    for (const until = performance.now() + seconds * 1000; performance.now() < until && report.problems.length < 20;) await round();
+    document.title = report.problems.length ? "Problems" : "No problem";
+    document.body.append(Object.assign(document.createElement("pre"), { textContent: JSON.stringify(report, null, 2) }));
+  })();
+</script>
