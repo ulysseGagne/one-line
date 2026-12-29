@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Cap-Rouge, d’une seule ligne</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 27V5h8v14h6V5h8v22' fill='none' stroke='%23fc4c02' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root { --paper: #fff; --ink: #222; --soft: #5c5c5c; --hairline: #e0e0e0; --link: #06c; --line: #fc4c02; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { font: 1rem/1.45 ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif; }
+  h1 { line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
+  a { color: var(--link); text-underline-offset: .15em; }
+  a:hover { text-decoration-thickness: 2px; }
+  :is(a, button):focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+
+  /* The map is under everything; the words let the finger through */
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: manipulation; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  [data-stage="search"] canvas, [data-stage="end"] canvas { cursor: default; }
+  header, .card { position: relative; pointer-events: none; }
+  .card :is(a, button) { pointer-events: auto; }
+
+  .ask { color: var(--soft); text-wrap: balance; }
+  .facts { font-weight: 600; text-wrap: balance; }
+
+  .card { background: var(--paper); border: 1px solid var(--hairline); border-radius: 1rem; }
+  .km { font-weight: 700; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tries { color: var(--soft); font-size: .875rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  :is(.result, .do, .say):empty, body:not([data-stage="end"]) .result { display: none; }
+  .result { color: var(--soft); text-wrap: pretty; }
+  .result + .do { margin-top: .5rem; }
+  .do { font-weight: 700; text-wrap: balance; letter-spacing: -.01em; line-height: 1.2; }
+  .say { text-wrap: pretty; }
+  .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; }
+  .buttons:not(:has(> :not([hidden]))) { display: none; }
+  .buttons > * { min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: .15em; }
+  .buttons a { display: inline-flex; align-items: center; }
+  .buttons .first { position: relative; overflow: hidden; padding: 0 1.15rem; border-radius: 2rem; background: var(--ink); color: var(--paper); font-weight: 600; text-decoration: none; }
+  .first span { position: relative; }
+  /* It fills up, then the page goes on by itself */
+  .first i { position: absolute; inset: 0; background: #5c5c5c; transform-origin: left; transform: scaleX(0); }
+  .go-on:not([hidden]) i { animation: fill 9s linear forwards; }
+  @keyframes fill { to { transform: scaleX(1); } }
+  /* For someone without a finger or a mouse: seen only when the keyboard reaches it */
+  .keys { margin-top: .5rem; min-height: 2.75rem; padding: 0; border: 0; background: none; font: inherit; color: var(--link); text-decoration: underline; }
+  .keys:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+  .stage { position: relative; pointer-events: none; }
+  .credit { position: absolute; right: 0; bottom: 0; padding: .375rem; font-size: .75rem; line-height: 1; color: var(--soft); text-decoration: none; pointer-events: auto; }
+  .credit:hover { text-decoration: underline; }
+
+  /* Phone: the title in the empty corner of the map, the card at the bottom. While the program
+     works, the title leaves its place. */
+  body { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100vh; height: 100svh; }
+  header { padding: 1rem 0 0 1.25rem; max-width: 14rem; }
+  .ask { font-size: .875rem; line-height: 1.3; }
+  h1 { margin: .35rem 0; font-size: clamp(1.25rem, 6.2vw, 1.625rem); }
+  .facts { font-size: .875rem; line-height: 1.3; }
+  .stage { margin: -3.75rem .5rem .75rem; }
+  .card { margin: 0 .625rem .625rem; padding: .875rem 1rem; }
+  .tally { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .km { font-size: 2.25rem; }
+  .tries { text-align: right; white-space: nowrap; }
+  .tries b { display: block; font-weight: inherit; }
+  .tally:not([hidden]) ~ :is(.do, .say) { margin-top: .5rem; }
+  .tally:not([hidden]) ~ .do:not(:empty) + .say { margin-top: .25rem; }
+  .do { font-size: 1.375rem; }
+  .say { margin-top: .25rem; font-size: .9375rem; line-height: 1.4; }
+  .buttons { margin-top: .5rem; }
+  body:not([data-stage="idle"]) header { position: absolute; visibility: hidden; }
+  body:not([data-stage="idle"]) .stage { grid-row: 1 / 3; margin-top: .5rem; }
+  [data-stage="search"] .say { min-height: 4.2em; }
+
+  /* Wider than tall, a computer or a phone on its side: the text at the left of the map */
+  @media (min-width: 35rem) and (min-aspect-ratio: 1/1) {
+    :root { --edge: clamp(1.25rem, 5vw, 5rem); --text: min(25rem, 40vw); }
+    body { grid-template: auto auto 1fr / calc(var(--edge) + var(--text)) minmax(0, 1fr); }
+    /* What passes behind the words when the map comes closer */
+    body::before { content: ""; position: fixed; inset: 0 auto 0 0; width: calc(var(--edge) + var(--text) + 5rem); background: linear-gradient(90deg, var(--paper) calc(100% - 5rem), #fff0); pointer-events: none; }
+    header, body:not([data-stage="idle"]) header { position: relative; visibility: visible; grid-area: 1 / 1; max-width: none; padding: clamp(1rem, 11vh, 7rem) 0 0 var(--edge); }
+    .ask { font-size: 1.0625rem; }
+    h1 { margin: .5rem 0 .75rem; font-size: clamp(1.75rem, 1rem + 2.1vw, 3rem); }
+    .facts { font-size: 1.0625rem; }
+    .stage, body:not([data-stage="idle"]) .stage { grid-area: 1 / 2 / 4 / 3; margin: 3vh 4vw 3vh 4rem; }
+    .card { grid-area: 2 / 1; align-self: start; margin: clamp(1rem, 4vh, 2.25rem) 0 1rem var(--edge); padding: 1.25rem 1.5rem 1.375rem; }
+    .tally { display: block; }
+    .km { font-size: clamp(3rem, 1.5rem + 3.4vw, 4.75rem); }
+    .tries { margin-top: .5rem; text-align: left; font-size: 1rem; }
+    .tries b { display: inline; }
+    .do { font-size: 1.625rem; }
+    .say { margin-top: .5rem; font-size: 1.0625rem; line-height: 1.45; }
+    .tally:not([hidden]) ~ :is(.do, .say) { margin-top: 1.25rem; }
+    .tally:not([hidden]) ~ .do:not(:empty) + .say { margin-top: .5rem; }
+    .buttons { margin-top: 1rem; }
+  }
+  @media (min-width: 35rem) and (max-height: 32rem) {
+    header, body:not([data-stage="idle"]) header { padding-top: .75rem; }
+    h1 { font-size: 1.5rem; margin: .25rem 0; }
+    .ask, .facts { font-size: .875rem; }
+    body:not([data-stage="idle"]) :is(.ask, .facts) { display: none; }
+    .stage, body:not([data-stage="idle"]) .stage { margin: .75rem 2vw .75rem 2rem; }
+    .card { margin-top: .5rem; padding: .75rem 1rem; }
+    .km { font-size: 2.25rem; }
+    .do { font-size: 1.25rem; }
+    .tries, .say { font-size: .9375rem; }
+    .tally:not([hidden]) ~ :is(.do, .say), .buttons { margin-top: .5rem; }
+  }
+</style>
+</head>
+<body data-stage="idle">
+
+<canvas role="img" aria-label="Le plan des rues de Cap-Rouge, à Québec"></canvas>
+
+<header>
+  <p class="ask">Jusqu’où courir sans jamais croiser son propre chemin?</p>
+  <h1>Cap&#8209;Rouge, d’une seule ligne</h1>
+  <p class="facts">Un quartier de Québec, 92&nbsp;km de rues</p>
+</header>
+
+<div class="stage"><a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a></div>
+
+<section class="card">
+  <div class="tally" hidden><p class="km"></p><p class="tries"><b></b> détours essayés</p></div>
+  <p class="result"></p>
+  <p class="do"></p>
+  <p class="say" role="status"></p>
+  <button type="button" class="keys"></button>
+  <p class="buttons">
+    <button type="button" class="first go-on" hidden><i></i><span>Voir le trajet d’Ulysse</span></button>
+    <button type="button" class="first again" hidden>Partir d’ailleurs</button>
+    <a class="more" href="/cap-rouge/" hidden>Voir cette course</a>
+  </p>
+  <noscript>Cette page demande JavaScript.</noscript>
+</section>
+
+<script class="search">
+%%SEARCH%%
+</script>
+<script>
+"use strict";
+(() => {
+  const MAP = %%MAP%%;
+  const WATER = new Path2D("%%WATER%%");
+  const RUN = %%RUN%%;
+
+  const $ = (selector) => document.querySelector(selector);
+  const canvas = $("canvas"), pen = canvas.getContext("2d", { alpha: false });
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const mouse = matchMedia("(hover: hover) and (pointer: fine)");
+  const PAPER = "#fff", INK = "#222", WET = "#e9eff3", STREET = "#d2d2d2", SHUT = "#ececec", LINE = "#fc4c02", PALE = "#ffd9c9", SIGN = "#c8102e";
+
+
+  /* The search. It works in a thread of its own, so that the map never waits for it. */
+
+  // Answers `q` with steps, as the search finds them, until so many milliseconds have passed
+  function searcher(map, slice, answer) {
+    const search = makeSearch(map);
+    let q, until, timer;
+    const work = () => {
+      const steps = search.work(slice), rest = performance.now() > until;
+      answer({ id: q.id, steps, rest, tries: search.tries });
+      if (!rest) timer = setTimeout(work);
+    };
+    return (question) => {
+      q = question;
+      clearTimeout(timer);
+      const steps = q.close !== undefined ? search.close(q.close) : q.open !== undefined ? search.open(q.open) : search.begin(q.from, q.seed);
+      answer({ id: q.id, steps, tries: search.tries });
+      until = performance.now() + q.ms;
+      timer = setTimeout(work);
+    };
+  }
+
+  let ask;
+  try {
+    const code = `${$(".search").textContent}
+      const ask = (${searcher})(${JSON.stringify(MAP)}, 30, postMessage);
+      onmessage = (e) => ask(e.data);`;
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    worker.onmessage = (e) => found(e.data);
+    ask = (q) => worker.postMessage(q);
+  } catch { ask = searcher(MAP, 6, (a) => found(a)); }
+
+
+  /* The streets, as points close enough to each other to bend */
+
+  const { points, across, ways, from, to } = makeSearch(MAP);
+  const STEP = 30;   // meters
+  const streets = MAP.streets.map((street, s) => {
+    const line = points(s, from[s]), x = [line[0][0]], y = [line[0][1]];
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], [bx, by] = line[i], parts = Math.ceil(Math.hypot(bx - ax, by - ay) / STEP);
+      for (let j = 1; j <= parts; j++) { x.push(ax + (bx - ax) * j / parts); y.push(ay + (by - ay) * j / parts); }
+    }
+    const path = new Path2D();
+    x.forEach((_, i) => i ? path.lineTo(x[i], y[i]) : path.moveTo(x[0], y[0]));
+    const spots = x.slice(1).map((_, i) => [s, [(x[i] + x[i + 1]) / 2, (y[i] + y[i + 1]) / 2]]);
+    return { x, y, last: x.length - 1, length: measured(x.flatMap((_, i) => [x[i], y[i]])).length, path, spots, name: MAP.names[street[3]] };
+  });
+  const place = (corner) => MAP.corners[corner];
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  const town = new Path2D();
+  for (const { path } of streets) town.addPath(path);
+
+  // A line that can be drawn in part: x, y, x, y..., and how far along it each point comes
+  function measured(xy) {
+    const at = [0];
+    for (let i = 2; i < xy.length; i += 2) at.push(at.at(-1) + Math.hypot(xy[i] - xy[i - 2], xy[i + 1] - xy[i - 1]));
+    return { xy, at, length: at.at(-1) };
+  }
+
+  function pointAt({ xy, at, length }, meters, hint = 1) {
+    if (meters <= 0) return [xy[0], xy[1], 1];
+    if (meters >= length) return [xy.at(-2), xy.at(-1), at.length - 1];
+    let i = hint;
+    while (at[i] < meters) i++;
+    const t = (meters - at[i - 1]) / (at[i] - at[i - 1] || 1), j = 2 * i;
+    return [xy[j - 2] + (xy[j] - xy[j - 2]) * t, xy[j - 1] + (xy[j + 1] - xy[j - 1]) * t, i];
+  }
+
+  // Puts the part of a line between two distances in the pen's path; returns its last point
+  function trace(line, low, high) {
+    let [x, y, i] = pointAt(line, low);
+    pen.moveTo(x, y);
+    for (; i < line.at.length && line.at[i] < high; i++) if (line.at[i] > low) pen.lineTo(line.xy[2 * i], line.xy[2 * i + 1]);
+    [x, y] = pointAt(line, high);
+    pen.lineTo(x, y);
+    return [x, y];
+  }
+
+  const run = measured(RUN.reduce((xy, d, i) => (xy.push(i < 2 ? d : xy[i - 2] + d), xy), []));
+
+
+  /* The route on the map. The streets it takes are where they are, except the ones it just
+     took: those come from where the line was, like a rubber band let go. */
+
+  let start = -1, end = -1, order = [];   // order: [street, taken from its first corner?], from the start
+  const on = new Set(), moving = new Map(), born = new Map(), shut = new Map();
+  let bands = [], flashes = [], leaving = [], whole = null;
+
+  function follow(corner = start) {
+    order = [];
+    const left = new Set(on);
+    for (;;) {
+      const s = ways[corner].find((w) => left.has(w));
+      if (s === undefined) break;
+      left.delete(s);
+      order.push([s, from[s] === corner]);
+      corner = across(s, corner);
+    }
+    end = corner;
+    whole = null;
+  }
+
+  // How much of the way is left between where a street was and where it is: from 1 to 0, a
+  // little past it, and back
+  function left(t) {
+    if (t >= 1) return 0;
+    if (t <= 0) return 1;
+    const u = t - 1;
+    return -(2.4 * u * u * u + 1.4 * u * u);
+  }
+
+  // The points of a street as they are seen now, one after the other
+  function each(s, forward, now, use) {
+    const { x, y, last } = streets[s], m = moving.get(s), k = m ? left((now - m.at) / m.time) : 0;
+    if (m && k === 0 && now > m.at) moving.delete(s);
+    for (let i = 0; i <= last; i++) {
+      const j = forward ? i : last - i;
+      if (k) use(x[j] + m.dx[j] * k, y[j] + m.dy[j] * k, j); else use(x[j], y[j], j);
+    }
+  }
+
+  function seen(corner, list, now) {
+    const xy = [];
+    for (const s of list) { each(s, from[s] === corner, now, (x, y) => xy.push(x, y)); corner = across(s, corner); }
+    return measured(xy.length ? xy : [...place(corner), ...place(corner)]);
+  }
+
+  // Leaves some streets for others that start at the same corner
+  function sweep({ at, goes, comes }, now, time) {
+    const old = seen(at, goes, now);
+    for (const s of goes) { on.delete(s); moving.delete(s); born.delete(s); }
+    if (!comes.length) { leaving.push({ line: old, to: place(at), at: now, time }); return; }
+    const targets = [];
+    let corner = at;
+    for (const s of comes) {
+      const { x, y } = streets[s], forward = from[s] === corner;
+      targets.push(forward ? { s, x, y } : { s, x: x.toReversed(), y: y.toReversed(), turned: true });
+      corner = across(s, corner);
+    }
+    const xy = targets.flatMap(({ x, y }) => x.flatMap((_, i) => [x[i], y[i]])), fresh = measured(xy);
+    let n = 0, hint = 1;
+    for (const { s, x, y, turned } of targets) {
+      const dx = [], dy = [];
+      for (let i = 0; i < x.length; i++, n++) {
+        const p = pointAt(old, fresh.at[n] / fresh.length * old.length, hint);
+        hint = p[2];
+        dx.push(p[0] - x[i]); dy.push(p[1] - y[i]);
+      }
+      if (turned) { dx.reverse(); dy.reverse(); }
+      on.add(s);
+      born.set(s, now);
+      if (!still.matches) moving.set(s, { dx, dy, at: now, time });
+    }
+    if (goes.length) flashes.push({ old: old.xy, fresh: fresh.xy, at: now, time: time + 350 });
+  }
+
+
+  /* What the search found, shown one move after another: slowly at first, so that the idea is
+     seen, then faster and faster, then slowly again when longer routes get rare */
+
+  const WAIT = 9000;   // as long as .go-on takes to fill up
+  let id = 0, moves = [], due = 0, shown = 0, resting = false, live = 0;
+  const km = { now: 0, goal: 0 }, tries = { now: 0, goal: 0 };
+
+  function found(a) {
+    if (a.id !== id) return;
+    for (const step of a.steps) step.moves.forEach((pieces, i) => moves.push({ ...step, pieces, moves: null, last: i === step.moves.length - 1 }));
+    live = a.tries;
+    resting = !!a.rest;
+  }
+
+  function play(now) {
+    while (moves.length && now >= due) {
+      const move = moves.shift(), pause = show(move, now), hurry = moves.some((m) => m.closing !== undefined);
+      due = Math.max(due, now - 100) + (hurry && move.closing === undefined ? 0 : pause);
+    }
+    if (!moves.length && now >= due) {
+      tries.goal = live;
+      if (resting) { resting = false; rested(); }
+    }
+  }
+
+  function show(move, now) {
+    if (move.last) { km.goal = move.length; tries.goal = move.tries; }
+    if (move.rough) return rough(move, now);
+    if (move.closing !== undefined) return snap(move, now);
+    const n = shown++, pause = Math.max(36, 640 * 0.8 ** n), time = Math.min(620, Math.max(300, pause * 1.4));
+    for (const piece of move.pieces) sweep(piece, now, time);
+    follow();
+    if (n === 0) say(WORDS.longer);
+    if (n === growth) say(WORDS.shaken);
+    if (n < growth) return pause;
+    return move.last ? Math.max(90, 420 - 40 * moves.length * (resting ? 1 : 9)) : 40;
+  }
+
+  // The first route draws itself, up to where it's stuck
+  let growth = 0, stuck = 0;
+  function rough({ pieces: [{ comes }] }, now) {
+    comes.forEach((s) => on.add(s));
+    follow();
+    growth = moves.findIndex((m, i) => i && m.tries > 1e5);
+    if (growth < 0) growth = moves.length;
+    const line = seen(start, comes, now), time = still.matches ? 0 : 2600;
+    stuck = now + time;
+    bands.push({ line, at: now, time, low: () => 0, high: (t) => t ** 1.8, head: true, streets: comes, rough: true });
+    return time + 700;
+  }
+
+  // Where a street closed, the line breaks and its two ends let go; then the streets around make
+  // room, and the line goes another way
+  const LET_GO = 350, GAP = 220;   // meters on each side, milliseconds
+  function snap({ pieces, closing }, now) {
+    if (still.matches) { for (const piece of pieces) sweep(piece, now, 0); follow(); return 0; }
+    const piece = pieces.find((p) => p.goes.includes(closing)), gone = new Set(pieces.flatMap((p) => p.goes));
+    const old = order.map(([s]) => s), first = old.findIndex((s) => piece.goes.includes(s)), last = first + piece.goes.length - 1;
+    const before = letGo(old, first, -1, gone), after = letGo(old, last, 1, gone);
+    const cornerBefore = (i) => order[i][1] ? from[old[i]] : to[old[i]];
+    const at = cornerBefore(first - before.length), broken = [...before, ...old.slice(first, last + 1), ...after];
+
+    const line = seen(at, broken, now), cut = seen(at, broken.slice(0, broken.indexOf(closing)), now).length + streets[closing].length / 2;
+    const recoil = Math.min(1100, 320 + line.length / 12), share = cut / line.length, ease = (t) => 1 - (1 - t) ** 3;
+    bands.push({ line, at: now, time: recoil, low: () => 0, high: (t) => share * (1 - ease(t)) });
+    bands.push({ line, at: now, time: recoil, low: (t) => share + (1 - share) * ease(t), high: () => 1 });
+
+    const comes = piece.at === cornerBefore(first) ? piece.comes : piece.comes.toReversed();
+    const lost = piece.goes.length && !piece.comes.length;   // no detour in one piece: the two ends come back alone
+    const back = lost ? [[at, before], [end, order.slice(last + 1).length ? after.toReversed() : []]] : [[at, [...before, ...comes, ...after]]];
+    if (lost && after.length) back[1][0] = after.reduce((c, s) => across(s, c), cornerBefore(last + 1));
+    const then = now + recoil + GAP;
+    let time = 0;
+    for (const [corner, list] of back) {
+      if (!list.length) continue;
+      const fresh = seen(corner, list, now), took = Math.min(1000, 350 + fresh.length / 3);
+      const hot = seen(at, before, now).length;
+      bands.push({ line: fresh, at: then, time: took, low: () => 0, high: (t) => t * (2 - t), head: !lost, streets: list, hot: lost ? null : [before.length ? hot : 0, hot + seen(cornerBefore(first), comes, now).length] });
+      time = Math.max(time, took);
+    }
+    for (const s of piece.goes) { on.delete(s); moving.delete(s); born.delete(s); }
+    for (const s of piece.comes) { on.add(s); born.set(s, then + time); }
+    for (const other of pieces) if (other !== piece) sweep(other, now + recoil, 450);
+    follow();
+    return recoil + GAP + time + 150;
+  }
+
+  // The streets of the route next to its i-th, going back or forth, that stay and that let go
+  function letGo(old, i, way, gone) {
+    const list = [];
+    for (let far = 0; far < LET_GO; far += streets[old[i]].length) {
+      i += way;
+      if (i < 0 || i >= old.length || gone.has(old[i])) break;
+      list.push(old[i]);
+    }
+    return way < 0 ? list.reverse() : list;
+  }
+
+
+  /* The view: the whole neighborhood, and closer around the corner that was touched */
+
+  let width, height, ratio, view = null, wanted, closer = { at: -1e9, around: [0, 0], by: 1, hold: 0 };
+  const xs = MAP.corners.map((c) => c[0]), ys = MAP.corners.map((c) => c[1]);
+  const FRAME = { x: Math.min(...xs) - 40, y: Math.min(...ys) - 120, w: Math.max(...xs) - Math.min(...xs) + 80, h: Math.max(...ys) - Math.min(...ys) + 260 };
+
+  function fit() {
+    const box = $(".stage").getBoundingClientRect();
+    if (innerWidth !== width || innerHeight !== height || devicePixelRatio !== ratio) {
+      [width, height, ratio] = [innerWidth, innerHeight, devicePixelRatio];
+      const dots = Math.min(3, ratio);
+      canvas.width = Math.round(width * dots); canvas.height = Math.round(height * dots);
+      view = null;
+    }
+    const k = Math.min(box.width / FRAME.w, box.height / FRAME.h);
+    wanted = { k, x: box.left + box.width / 2 - (FRAME.x + FRAME.w / 2) * k, y: box.top + box.height / 2 - (FRAME.y + FRAME.h / 2) * k };
+    if (!view || still.matches) view = { ...wanted };
+  }
+
+  const smooth = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  function zoom(now) {
+    if (still.matches) return 1;
+    const t = now - closer.at;
+    return Math.exp(Math.log(closer.by) * (smooth(t / 450) - smooth((t - closer.hold) / 1750)));
+  }
+
+  const onMap = (x, y) => [(x - view.x) / view.k, (y - view.y) / view.k];
+
+
+  /* Drawing */
+
+  const HOT = 5, heat = Array.from({ length: HOT }, (_, i) => mix([255, 190, 40], [252, 76, 2], (i + 1) / (HOT + 1)));
+  function mix(a, b, t) { return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t))})`; }
+
+  let K = 1;   // pixels a meter
+  const px = (n) => n / K;
+
+  function stroke(color, meters) { pen.strokeStyle = color; pen.lineWidth = meters; pen.stroke(); }
+
+  function dot([x, y], radius, fill, ring) {
+    pen.beginPath();
+    pen.arc(x, y, px(radius), 0, 7);
+    if (ring) { pen.strokeStyle = ring; pen.lineWidth = px(4); pen.stroke(); }
+    pen.fillStyle = fill;
+    pen.fill();
+  }
+
+  // Words beside a point of the map, or under it on a narrow screen; never out of the window
+  let onScreen = [1, 0, 0, 1, 0, 0];   // from the map to the canvas
+  function label(text, [x, y]) {
+    const [k, , , , left, top] = onScreen, dots = canvas.width / width;
+    let sx = (k * x + left) / dots, sy = (k * y + top) / dots;
+    pen.save();
+    pen.setTransform(dots, 0, 0, dots, 0, 0);
+    pen.font = "600 14px ui-sans-serif, -apple-system, system-ui, sans-serif";
+    pen.textBaseline = "middle";
+    const wide = pen.measureText(text).width;
+    if (sx + 16 + wide < width - 8) sx += 16;
+    else if (sx - 16 - wide > 8 && width > 560) sx -= 16 + wide;
+    else { sx = Math.max(8, Math.min(sx - wide / 2, width - wide - 8)); sy += 22; }
+    pen.strokeStyle = PAPER; pen.lineWidth = 5;
+    pen.strokeText(text, sx, sy);
+    pen.fillStyle = INK;
+    pen.fillText(text, sx, sy);
+    pen.restore();
+  }
+
+  function draw(now) {
+    const z = zoom(now), dots = canvas.width / width;
+    const cx = closer.around[0] * view.k + view.x, cy = closer.around[1] * view.k + view.y;
+    K = view.k * z;
+    const at = [dots * K, 0, 0, dots * K, dots * (cx + (view.x - cx) * z), dots * (cy + (view.y - cy) * z)];
+    const thin = z ** -.35;   // closer, the lines get thicker, but less than the map gets bigger
+    const wide = Math.max(26, px(2.6)) * thin;
+    pen.setTransform(1, 0, 0, 1, 0, 0);
+    pen.drawImage(drawGround(at, Math.max(13, px(1.2)) * thin), 0, 0, canvas.width, canvas.height);
+    pen.setTransform(...at);
+    onScreen = at;
+    pen.lineCap = pen.lineJoin = "round";
+
+    // What the line just went around, for a moment
+    flashes = flashes.filter((f) => now < f.at + f.time);
+    for (const f of flashes) {
+      if (now < f.at) continue;
+      pen.beginPath();
+      for (let i = 0; i < f.old.length; i += 2) i ? pen.lineTo(f.old[i], f.old[i + 1]) : pen.moveTo(f.old[0], f.old[1]);
+      for (let i = f.fresh.length - 2; i >= 0; i -= 2) pen.lineTo(f.fresh[i], f.fresh[i + 1]);
+      pen.fillStyle = `rgba(255, 176, 120, ${.6 * (1 - (now - f.at) / f.time)})`;
+      pen.fill();
+    }
+
+    const color = ended ? mix([252, 76, 2], [255, 217, 201], smooth((now - ended) / 900)) : LINE;
+    drawRoute(now, color, wide);
+    drawBands(now, color, wide);
+    if (ended) drawRun(now, wide);
+    drawMarks(now, wide);
+  }
+
+  // The map without the line: drawn once, then copied at every image, which is much faster.
+  // While the camera moves, it's drawn again each time, with half the detail.
+  const ground = document.createElement("canvas"), brush = ground.getContext("2d", { alpha: false });
+  let drawn = "", sharp = false;
+  function drawGround(at, wide) {
+    const same = [canvas.width, canvas.height, ...at.map((n) => n.toFixed(3)), ...shut.keys()].join(), moves = same !== drawn;
+    if (!moves && sharp) return ground;
+    drawn = same; sharp = !moves;
+    const detail = moves ? .5 : 1;
+    ground.width = canvas.width * detail; ground.height = canvas.height * detail;
+    brush.fillStyle = PAPER;
+    brush.fillRect(0, 0, ground.width, ground.height);
+    brush.setTransform(...at.map((n) => n * detail));
+    brush.lineCap = brush.lineJoin = "round";
+    brush.fillStyle = WET;
+    brush.fill(WATER);
+    brush.strokeStyle = STREET; brush.lineWidth = wide;
+    brush.stroke(town);
+    brush.strokeStyle = SHUT;
+    for (const s of shut.keys()) brush.stroke(streets[s].path);
+    brush.font = `italic ${px(13)}px ui-sans-serif, -apple-system, system-ui, sans-serif`;
+    brush.textAlign = "right";
+    brush.fillStyle = "#8ba3b0";
+    brush.fillText("Fleuve Saint-Laurent", FRAME.x + FRAME.w - px(4), 4890);
+    return ground;
+  }
+
+  function drawRoute(now, color, wide) {
+    leaving = leaving.filter((l) => now < l.at + l.time);
+    pen.beginPath();
+    for (const l of leaving) {
+      const t = smooth((now - l.at) / l.time);
+      for (let i = 0; i < l.line.xy.length; i += 2) pen[i ? "lineTo" : "moveTo"](l.line.xy[i] + (l.to[0] - l.line.xy[i]) * t, l.line.xy[i + 1] + (l.to[1] - l.line.xy[i + 1]) * t);
+    }
+    const hidden = new Set(bands.flatMap((b) => b.streets || []));
+    let down = false;
+    for (const [s, forward] of order) {
+      if (hidden.has(s)) { down = false; continue; }
+      each(s, forward, now, (x, y) => { down ? pen.lineTo(x, y) : pen.moveTo(x, y); down = true; });
+    }
+    stroke(color, wide);
+    // The newest streets are still bright
+    for (let h = 0; h < HOT && !ended; h++) {
+      let any = false;
+      pen.beginPath();
+      for (const [s, at] of born) {
+        const age = now - at;
+        if (age < 0 || Math.floor(age / 180) !== h || hidden.has(s)) continue;
+        let first = true; any = true;
+        each(s, true, now, (x, y) => { first ? pen.moveTo(x, y) : pen.lineTo(x, y); first = false; });
+      }
+      if (any) stroke(heat[h], wide);
+    }
+    for (const [s, at] of born) if (now - at > 180 * HOT) born.delete(s);
+  }
+
+  // Lines that draw themselves
+  function drawBands(now, color, wide) {
+    bands = bands.filter((b) => now < b.at + b.time);
+    for (const b of bands) {
+      if (now < b.at) continue;
+      const t = (now - b.at) / b.time, length = b.line.length, low = b.low(t) * length, high = b.high(t) * length;
+      if (b.rough) km.now = km.goal * high / length;
+      if (high <= low) continue;
+      pen.beginPath();
+      const tip = trace(b.line, low, high);
+      stroke(color, wide);
+      if (b.hot && high > b.hot[0]) { pen.beginPath(); trace(b.line, b.hot[0], Math.min(high, b.hot[1])); stroke(heat[0], wide); }
+      if (b.head) dot(tip, 5, INK, PAPER);
+    }
+  }
+
+  // Ulysse's run, over the route that was found
+  function drawRun(now, wide) {
+    const t = still.matches ? 1 : (now - ended - 700) / 6500;
+    if (t <= 0) return;
+    pen.beginPath();
+    const tip = trace(run, 0, run.length * smooth(t));
+    stroke(LINE, wide * .8);
+    dot(tip, 6, INK, PAPER);
+    label("Ulysse", tip);
+  }
+
+  const middle = (s) => { const { x, y } = streets[s], line = measured(x.flatMap((_, i) => [x[i], y[i]])); return pointAt(line, line.length / 2); };
+
+  // A no-entry sign, dropped on a street
+  function sign([x, y], t, alpha = 1) {
+    const r = px(11) * (1 + 1.2 * (1 - smooth(t)));
+    pen.globalAlpha = alpha * smooth(t * 2);
+    pen.beginPath(); pen.arc(x, y, r, 0, 7);
+    pen.strokeStyle = PAPER; pen.lineWidth = px(4); pen.stroke();
+    pen.fillStyle = SIGN; pen.fill();
+    pen.fillStyle = PAPER; pen.fillRect(x - r * .58, y - r * .17, r * 1.16, r * .34);
+    pen.globalAlpha = 1;
+  }
+
+  const tip = { x: 0, y: 0 };   // the end of the route glides to where it is
+  function drawMarks(now, wide) {
+    const working = bands.some((b) => b.rough);
+    if (start >= 0 && !ended) {
+      if (!working && order.length) {
+        const [x, y] = place(end);
+        tip.x += (x - tip.x) * .25; tip.y += (y - tip.y) * .25;
+        dot([tip.x, tip.y], 4.5, PAPER, INK);
+        const t = (now - stuck) / 700;
+        if (t < 1 && stage === "search") {   // no way out
+          pen.globalAlpha = 1 - t;
+          pen.beginPath();
+          pen.arc(x, y, px(6 + 26 * t * (2 - t)), 0, 7);
+          stroke(INK, px(2.5));
+          pen.globalAlpha = 1;
+        }
+      } else [tip.x, tip.y] = place(order.length ? end : start);
+      dot(place(start), 6, INK, PAPER);
+    }
+    for (const [s, at] of shut) sign(middle(s), (now - at) / 260, ended ? 1 - smooth((now - ended) / 900) : 1);
+    if (stage === "search" && now < closer.at + 1800) {
+      pen.globalAlpha = 1 - smooth((now - closer.at - 1400) / 400);
+      drawName(start);
+      pen.globalAlpha = 1;
+    }
+    if (later && !still.matches) drawRunner(now, wide);
+    if (hint) drawHint(now, wide);
+    if (hover) drawHover();
+  }
+
+  // A light that runs the whole route: it's one line
+  function drawRunner(now, wide) {
+    whole ||= seen(start, order.map(([s]) => s), now);
+    const d = ((now - since) / 14000 * whole.length) % (whole.length * 1.05);
+    pen.lineCap = "butt";
+    for (let i = 0; i < 6; i++) {
+      const high = Math.min(d - i * 250, whole.length);
+      if (high <= 0) break;
+      pen.beginPath();
+      trace(whole, Math.max(0, high - 255), high);
+      stroke(`rgba(255, 236, 214, ${.95 - i * .16})`, wide * .5);
+    }
+    pen.lineCap = "round";
+    dot(pointAt(whole, d), 4.5, INK, PAPER);
+  }
+
+
+  /* Before each of the two touches, the page shows it: on a corner, a line leaves; on a street
+     of the line, a sign falls */
+
+  let hint = null, hover = null;
+
+  function drawHint(now, wide) {
+    const t = now - hint.at;
+    if (hint.line) {
+      if (t > 450) {
+        pen.globalAlpha = 1 - smooth((t - 1900) / 600);
+        pen.beginPath();
+        const tip = trace(hint.line, 0, hint.line.length * smooth((t - 450) / 1300));
+        stroke(LINE, wide);
+        dot(tip, 4, INK, PAPER);
+        pen.globalAlpha = 1;
+      }
+      dot(hint.spot, 5 * (1 - smooth((t - 2000) / 500)), INK, null);
+    } else sign(hint.spot, t / 300, .9 * (1 - smooth((t - 1100) / 500)));
+    // The finger
+    const press = smooth(t / 400), away = 1 - smooth((t - 500) / 400);
+    if (away > 0) {
+      pen.globalAlpha = press * away;
+      pen.beginPath();
+      pen.arc(hint.spot[0], hint.spot[1], px(34 - 18 * press), 0, 7);
+      stroke(INK, px(2.5));
+      pen.globalAlpha = 1;
+    }
+  }
+
+  function demonstrate(now) {
+    if (still.matches || hover || (hint && now < hint.at + (hint.line ? 2700 : 2000))) return;
+    if (stage === "idle") {
+      const box = $(".stage").getBoundingClientRect(), before = hint;
+      let corner;
+      for (let i = 0; i < 40; i++) {
+        corner = Math.floor(Math.random() * MAP.corners.length);
+        const [x, y] = place(corner), sx = x * view.k + view.x, sy = y * view.k + view.y;
+        if (ways[corner].length > 2 && sx > box.left + 40 && sx < box.right - 40 && sy > box.top + box.height * .25 && sy < box.bottom - 60 && (!before || apart(place(corner), before.spot) > 900)) break;
+      }
+      // A short walk, straight ahead when it can
+      const list = [], passed = new Set([corner]);
+      let at = corner, meters = 0, angle = null;
+      while (meters < 1100) {
+        const next = [...ways[at]].filter((s) => !passed.has(across(s, at))).map((s) => {
+          const a = place(at), b = place(across(s, at)), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
+          return [s, turn, angle === null ? Math.random() : Math.cos(turn - angle) + Math.random()];
+        }).sort((a, b) => b[2] - a[2])[0];
+        if (!next) break;
+        list.push(next[0]); angle = next[1]; at = across(next[0], at); passed.add(at); meters += MAP.streets[next[0]][2] || 20;
+      }
+      hint = { at: now, spot: place(corner), line: seen(corner, list, 0) };
+    } else if (stage === "close" && order.length) {
+      const [s] = order[Math.floor(Math.random() * order.length)];
+      hint = { at: now, spot: middle(s) };
+    }
+  }
+
+  function drawHover() {
+    if (stage === "idle") {
+      dot(place(hover.corner), 7, INK, PAPER);
+      drawName(hover.corner);
+    } else sign(middle(hover.street), 1, .85);
+  }
+
+  // « Rue Provancher et rue Saint-Félix », beside their corner
+  function drawName(corner) {
+    const names = [...new Set([...ways[corner]].map((s) => streets[s].name).filter(Boolean))].slice(0, 2);
+    label(names.map((name, i) => i ? lower(name) : name).join(" et "), place(corner));
+  }
+
+
+  /* The stages: idle, a corner to touch; search; close, a street to close; end */
+
+  let stage = "idle", since = 0, ended = 0, closings = 0;
+  let later = null;   // what the page does by itself if nobody does anything: { at, act }
+  const number = new Intl.NumberFormat("fr-CA"), oneDecimal = new Intl.NumberFormat("fr-CA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const kilometers = (meters) => `${oneDecimal.format(meters / 1000)}\u00a0km`;
+  const WORDS = {
+    idle: "Un programme part de là et cherche le plus long trajet, sans jamais croiser son chemin.",
+    rough: "Un premier trajet, au hasard, jusqu’à ce qu’il soit bloqué.",
+    longer: "Le programme remplace un bout du trajet par un détour plus long. Puis un autre, et un autre.",
+    shaken: "Plus de détour facile. Il défait un coin du trajet, le refait autrement, et garde ce qui est plus long.",
+    alone: "Personne ne ferme de rue\u00a0: le programme le fait.",
+    again: "Le programme passe ailleurs, puis cherche encore.",
+    opened: "La rue est rouverte. Le programme cherche encore.",
+  };
+  const say = (text) => { $(".say").textContent = text; };
+  const todo = (text) => { $(".do").textContent = text; };
+
+  // « La rue Provancher », « Le boulevard de la Chaudière »
+  const ARTICLES = { Avenue: "L’", Boulevard: "Le ", Chemin: "Le ", Côte: "La ", Montée: "La ", Route: "La ", Rue: "La " };
+  const lower = (name) => name[0].toLowerCase() + name.slice(1);
+  function closed(s) {
+    const name = streets[s].name, article = name && ARTICLES[name.split(" ")[0]];
+    return article ? `${article}${lower(name)} est fermé${article === "Le " ? "" : "e"}.` : "La rue est fermée.";
+  }
+
+  function go(name) {
+    stage = document.body.dataset.stage = name;
+    since = performance.now();
+    hint = hover = later = null;
+    $(".tally").hidden = name === "idle" || name === "end";
+    $(".go-on").hidden = true;
+    $(".again").hidden = $(".more").hidden = name !== "end";
+    $(".keys").hidden = name !== "idle" && name !== "close";
+    $(".keys").textContent = name === "idle" ? "Partir d’un coin au hasard" : "Fermer une rue au hasard";
+  }
+
+  function idle() {
+    id++;
+    start = -1; ended = closings = 0;
+    on.clear(); moving.clear(); born.clear(); shut.clear();
+    order = []; moves = []; bands = []; leaving = []; flashes = [];
+    todo(mouse.matches ? "Cliquez sur un coin de rue." : "Touchez un coin de rue.");
+    say(WORDS.idle);
+    go("idle");
+  }
+
+  function leave(corner) {
+    idle();
+    const now = performance.now();
+    start = end = corner;
+    shown = live = 0; resting = false; due = now + 250;
+    km.now = km.goal = tries.now = tries.goal = 0;
+    closer = { at: now, around: place(corner), by: 2.4, hold: 650 };
+    todo(""); say(WORDS.rough);
+    go("search");
+    ask({ id: ++id, from: corner, seed: Date.now() | 0, ms: 11000 });
+  }
+
+  // The search is over: a street to close. If nobody closes one, the program does, and says so.
+  function rested() {
+    go("close");
+    if (shut.size) {
+      todo("");
+      say(`${kilometers(km.goal)} sans ${shut.size > 1 ? "ces rues" : "cette rue"}. Vous pouvez en fermer une autre.`);
+    } else {
+      todo("Fermez une rue.");
+      say(`${mouse.matches ? "Cliquez sur" : "Touchez"} la ligne\u00a0: le programme passera ailleurs.`);
+    }
+    if (closings) {
+      $(".go-on").hidden = false;
+      later = { at: since + WAIT, act: finish };
+    } else later = { at: since + 15000, act: () => close(order[Math.floor(order.length * .4)][0], WORDS.alone) };
+  }
+
+  function change(question, ms, text) {
+    const now = performance.now();
+    go("close");
+    $(".keys").hidden = true;
+    todo(""); say(text);
+    shown = 12; growth = 0; resting = false; due = Math.max(due, now + 240);
+    ask({ id, ...question, ms });
+  }
+
+  function close(s, before = "") {
+    const now = performance.now();
+    closings++;
+    shut.set(s, now);
+    closer = { at: now, around: middle(s), by: 1.8, hold: 1500 };
+    change({ close: s }, 3500, `${before} ${closed(s)} ${WORDS.again}`.trim());
+  }
+
+  function open(s) {
+    shut.delete(s);
+    change({ open: s }, 2500, WORDS.opened);
+  }
+
+  function finish() {
+    go("end");
+    ended = since;
+    $(".result").textContent = `${kilometers(km.goal)} depuis ce coin de rue, sans jamais croiser son chemin.`;
+    todo("Le 8 mars 2026, Ulysse\u00a0Gagné a couru celui-ci.");
+    say("");
+  }
+
+
+  /* The finger and the mouse */
+
+  // The nearest of some places, [what, [x, y]], to a point of the screen, at most so many pixels away
+  function nearest(places, x, y, far) {
+    const spot = [(x - view.x) / view.k, (y - view.y) / view.k];
+    let best = null, away = far / view.k;
+    for (const [what, point] of places) { const d = apart(point, spot); if (d < away) { away = d; best = what; } }
+    return best;
+  }
+  const corners = MAP.corners.map((corner, i) => [i, corner]);
+  const cornerNear = (x, y, far) => nearest(corners, x, y, far);
+  const streetNear = (x, y, far) => nearest(order.flatMap(([s]) => streets[s].spots), x, y, far);
+  const signNear = (x, y, far) => nearest([...shut.keys()].map((s) => [s, middle(s)]), x, y, far);
+
+  canvas.addEventListener("click", ({ clientX: x, clientY: y }) => {
+    const now = performance.now(), again = (stage === "end" && now > since + 7500) || (stage === "search" && now > since + 800);
+    if (stage === "idle" || again) {
+      const corner = cornerNear(x, y, again ? 50 : 120);
+      if (corner !== null) leave(corner); else hint = null;
+    } else if (stage === "close" && now > since + 300) {
+      const sign = signNear(x, y, 22), street = streetNear(x, y, 60);
+      if (sign !== null) open(sign); else if (street !== null) close(street); else hint = null;
+    }
+  });
+  canvas.addEventListener("pointermove", ({ pointerType, clientX: x, clientY: y }) => {
+    if (pointerType !== "mouse") return;
+    const corner = stage === "idle" ? cornerNear(x, y, 70) : null;
+    const street = stage === "close" && signNear(x, y, 22) === null ? streetNear(x, y, 60) : null;
+    hover = corner !== null ? { corner } : street !== null ? { street } : null;
+    if (hover) hint = null;
+  });
+  canvas.addEventListener("pointerleave", () => { hover = null; });
+  $(".keys").addEventListener("click", () => {
+    if (stage === "idle") leave(Math.floor(Math.random() * corners.length));
+    else if (order.length) close(order[Math.floor(Math.random() * order.length)][0]);
+  });
+  $(".go-on").addEventListener("click", finish);
+  $(".again").addEventListener("click", idle);
+  new ResizeObserver(fit).observe($(".stage"));   // a window that changes, a card with one more line
+
+
+  /* Every image */
+
+  let last = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(60, now - last);
+    last = now;
+    if (stage === "search" || stage === "close") play(now);
+    if (later && now > later.at) later.act();
+    if (stage === "idle" || (later && !closings)) demonstrate(now);
+    const gone = 1 - Math.exp(-dt / 160);
+    if (Math.abs(wanted.k / view.k - 1) + Math.abs(wanted.x - view.x) + Math.abs(wanted.y - view.y) < .05) Object.assign(view, wanted);
+    for (const key of ["k", "x", "y"]) view[key] += (wanted[key] - view[key]) * gone;
+    if (!bands.some((b) => b.rough)) km.now += (km.goal - km.now) * (1 - Math.exp(-dt / 90));
+    tries.now += (tries.goal - tries.now) * (1 - Math.exp(-dt / 200));
+    if (stage !== "idle") {
+      $(".km").textContent = kilometers(km.now);
+      $(".tries b").textContent = number.format(Math.round(tries.now));
+    }
+    draw(now);
+  }
+
+  idle();
+  fit();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

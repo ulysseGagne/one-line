@@ -349,26 +349,44 @@ function makeSearch(map) {
     return steps;
   }
 
-  // Closes a street. If the route takes it, the best way around among many is kept; if there's
-  // none, the route stops there and leaves again from the last corner before
+  // Closes a street. If the route takes it, the route goes another way, with as little change as
+  // possible: the search does the rest. If there's no other way, the route stops there, and leaves
+  // again from the last corner before.
   function close(s) {
-    const wasOn = on[s], before = copy();
+    const before = copy();
     weight[s] = CLOSED;
     change = { corner: from[s], left: 300 };
-    if (!wasOn) return [];
+    if (!on[s]) return [];
     length += CLOSED - meters[s];
-    const broken = copy();
-    let best = null;
-    for (let i = 0; i < 60; i++) {
-      put(broken);
-      shake(i % 2 ? from[s] : to[s], 6 + upTo(6 + i));
-      if (length >= 0 && (!best || length > best.length)) best = copy();
+    const around = wayAround(s);
+    if (around) put(around);
+    else {
+      while (on[s]) giveBack(streetOn(end, -1));
+      walks(60);
     }
-    if (best) { put(best); return [step([pieces(before.on, on, before.end, end)], { closing: s })]; }
+    return [step([pieces(before.on, on, before.end, end)], { closing: s }), ...(around ? [] : grow())];
+  }
+
+  // Blocks taken at random near the closed street, until the route is out of it. The smallest
+  // change of many tries, and rather one detour, easy to see, than a few smaller ones.
+  function wayAround(s) {
+    const broken = copy(), near = blocksNear(from[s]), found = new Map();
+    for (let i = 0; i < 400; i++) {
+      put(broken);
+      const count = 2 + upTo(14);
+      for (let j = 0; j < 500 && length < 0; j++) {
+        const b = near[upTo(count)], meters = gain(b);
+        if (meters >= 0 || random() < Math.exp(meters / HOT)) goAround(b, meters);
+      }
+      if (length < 0) continue;
+      let changed = 0;
+      for (let t = 0; t < m; t++) if (on[t] !== broken.on[t]) changed += meters[t];
+      found.set(changed, copy());
+    }
     put(broken);
-    while (on[s]) giveBack(streetOn(end, -1));
-    walks(60);
-    return [step([pieces(before.on, on, before.end, end)], { closing: s }), ...grow()];
+    const sizes = [...found.keys()].sort((a, b) => a - b);
+    const one = sizes.find((size) => size < 4 * sizes[0] && pieces(broken.on, found.get(size).on, end, end).length === 1);
+    return found.get(one ?? sizes[0]);
   }
 
   function open(s) {
