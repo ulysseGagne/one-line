@@ -31,7 +31,13 @@
   .tries { color: var(--soft); font-size: .875rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
   :is(.result, .do, .say):empty, body:not([data-stage="end"]) .result { display: none; }
   .result { color: var(--soft); text-wrap: pretty; }
-  .result + .do { margin-top: .5rem; }
+  .result + .do { margin-top: .375rem; }
+  /* The color of each route in front of its sentence */
+  .result::before, [data-stage="end"] .do::before { content: ""; display: inline-block; width: 1.125rem; height: .3125rem; margin-right: .5rem; border-radius: 1rem; vertical-align: .2em; background: #ffc9b3; }
+  [data-stage="end"] .do::before { background: #fc4c02; }
+  /* First the visitor's route turns pale, then the one that was run begins, with its words */
+  @media (prefers-reduced-motion: no-preference) { [data-stage="end"] :is(.do, .say) { animation: come .5s .7s backwards; } }
+  @keyframes come { from { opacity: 0; } }
   .do { font-weight: 700; text-wrap: balance; letter-spacing: -.01em; line-height: 1.2; }
   .say { text-wrap: pretty; }
   .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; }
@@ -40,8 +46,8 @@
   .buttons a { display: inline-flex; align-items: center; }
   .buttons .first { position: relative; overflow: hidden; padding: 0 1.15rem; border-radius: 2rem; background: var(--ink); color: var(--paper); font-weight: 600; text-decoration: none; }
   .first span { position: relative; }
-  /* It fills up, then the page goes on by itself */
-  .first i { position: absolute; inset: 0; background: #5c5c5c; transform-origin: left; transform: scaleX(0); }
+  /* A line grows under its words, then the page goes on by itself */
+  .first i { position: absolute; inset: auto 0 0; height: .25rem; background: #fc4c02; transform-origin: left; transform: scaleX(0); }
   .go-on:not([hidden]) i { animation: fill 9s linear forwards; }
   @keyframes fill { to { transform: scaleX(1); } }
   /* For someone without a finger or a mouse: seen only when the keyboard reaches it */
@@ -119,7 +125,7 @@
 <header>
   <p class="ask">Jusqu’où courir sans jamais croiser son propre chemin?</p>
   <h1>Cap&#8209;Rouge, d’une seule ligne</h1>
-  <p class="facts"><span>Un quartier de Québec,</span> <span>92&nbsp;km de rues</span></p>
+  <p class="facts"><span>Un quartier de Québec,</span> <span>89&nbsp;km de rues</span></p>
 </header>
 
 <div class="stage"><a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
@@ -346,6 +352,7 @@
     for (const piece of move.pieces) sweep(piece, now, time);
     follow();
     if (n === 0) say(WORDS.longer);
+    if (n === 4 && n < growth) say(`${WORDS.longer} ${WORDS.andSo}`);
     if (n === growth) say(WORDS.shaken);
     if (n < growth) return pause;
     return move.last ? Math.max(90, 420 - 40 * moves.length * (resting ? 1 : 9)) : 40;
@@ -649,12 +656,12 @@
     whole ||= seen(start, order.map(([s]) => s), now);
     const d = ((now - since) / 14000 * whole.length) % (whole.length * 1.05);
     pen.lineCap = "butt";
-    for (let i = 0; i < 6; i++) {
-      const high = Math.min(d - i * 250, whole.length);
+    for (let i = 0; i < HOT; i++) {
+      const high = Math.min(d - i * 300, whole.length);
       if (high <= 0) break;
       pen.beginPath();
-      trace(whole, Math.max(0, high - 255), high);
-      stroke(`rgba(255, 236, 214, ${.95 - i * .16})`, wide * .5);
+      trace(whole, Math.max(0, high - 305), high);
+      stroke(heat[i], wide);
     }
     pen.lineCap = "round";
     dot(pointAt(whole, d), 4.5, INK, PAPER);
@@ -742,7 +749,8 @@
   const WORDS = {
     idle: "Un programme part de là et cherche le plus long trajet, sans passer deux fois au même coin.",
     rough: "Un premier trajet, au hasard, jusqu’à ce qu’il soit bloqué.",
-    longer: "Le programme remplace un bout du trajet par un détour plus long. Puis un autre, et un autre.",
+    longer: "Le programme remplace un bout du trajet par un détour plus long.",
+    andSo: "Puis un autre, et un autre.",
     shaken: "Plus de détour facile. Il défait un coin du trajet, le refait autrement, et garde ce qui est plus long.",
     alone: "Personne ne ferme de rue\u00a0: le programme le fait.",
     again: "Le programme passe ailleurs, puis cherche encore.",
@@ -839,9 +847,9 @@
   function finish() {
     go("end");
     ended = since;
-    $(".result").textContent = order.length ? `${kilometers(km.goal)} depuis ce coin de rue, sans jamais croiser son chemin.` : "";
-    todo("Le 8 mars 2026, Ulysse\u00a0Gagné a couru celui-ci.");
-    say("");
+    $(".result").textContent = order.length ? `Votre trajet\u00a0: ${kilometers(km.goal)} sans se croiser.` : "";
+    todo("Celui-ci a été couru.");
+    say("Le 8 mars 2026, Ulysse\u00a0Gagné a suivi le trajet trouvé par son programme\u00a0: 5\u00a0h\u00a019 de course.");
   }
 
 
